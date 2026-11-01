@@ -123,5 +123,6 @@ Results will be output to the console, detailing scores for context precision, r
 
 ---
 <div align="center">
-  <i>Built by Siddham</i>
+  <i>Built by Prerak
+    /i>
 </div>
