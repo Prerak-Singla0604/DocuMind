@@ -1,47 +1,55 @@
-import uuid
+"""Conversation memory in the shared KV store (DynamoDB on AWS), so a follow-up
+question can land on any instance. Sessions expire after SESSION_TTL_DAYS."""
 import time
-from typing import List, Dict, Optional
-from collections import OrderedDict
+import uuid
+from typing import Dict, List, Optional
+
+from backend.core.config import settings
+from backend.core.storage import get_kv_store
+
 
 class ConversationMemory:
-    """In-memory conversation store with LRU eviction. No external DB needed."""
-    
-    _instance = None
-    MAX_SESSIONS = 100
     MAX_TURNS_PER_SESSION = 50
-    
+
+    _instance = None
+
     @classmethod
     def get_instance(cls):
         if cls._instance is None:
             cls._instance = cls()
         return cls._instance
-    
-    def __init__(self):
-        self.sessions: OrderedDict[str, List[Dict]] = OrderedDict()
-    
+
+    @staticmethod
+    def _key(session_id: str) -> str:
+        return f"session#{session_id}"
+
+    @staticmethod
+    def _expiry() -> float:
+        return time.time() + settings.SESSION_TTL_DAYS * 86400
+
     def create_session(self) -> str:
         session_id = str(uuid.uuid4())
-        self.sessions[session_id] = []
-        self._evict_if_needed()
+        get_kv_store().put(self._key(session_id), {"turns": [], "expires_at": self._expiry()})
         return session_id
-    
-    def add_turn(self, session_id: str, role: str, content: str):
-        if session_id not in self.sessions:
-            self.sessions[session_id] = []
-        self.sessions[session_id].append({
-            "role": role,
-            "content": content,
-            "timestamp": time.time()
+
+    def add_turns(self, session_id: str, turns: List[Dict]):
+        # Read-modify-write: two simultaneous requests in the *same* session
+        # could drop one turn. Acceptable for chat history; not for counters.
+        kv = get_kv_store()
+        item = kv.get(self._key(session_id)) or {"turns": []}
+        stamped = [{**t, "timestamp": time.time()} for t in turns]
+        kv.put(self._key(session_id), {
+            "turns": (item["turns"] + stamped)[-self.MAX_TURNS_PER_SESSION:],
+            "expires_at": self._expiry(),  # sliding expiry
         })
-        # Trim old turns
-        if len(self.sessions[session_id]) > self.MAX_TURNS_PER_SESSION:
-            self.sessions[session_id] = self.sessions[session_id][-self.MAX_TURNS_PER_SESSION:]
-    
+
+    def add_turn(self, session_id: str, role: str, content: str):
+        self.add_turns(session_id, [{"role": role, "content": content}])
+
     def get_history(self, session_id: str, last_n: int = 6) -> List[Dict]:
-        if session_id not in self.sessions:
-            return []
-        return self.sessions[session_id][-last_n:]
-    
+        item = get_kv_store().get(self._key(session_id))
+        return item["turns"][-last_n:] if item else []
+
     def contextualize(self, session_id: Optional[str], query: str) -> str:
         """Prefix the query with the session's recent user turns so follow-up
         questions ("and how is it reranked?") retrieve the right context."""
@@ -52,9 +60,4 @@ class ConversationMemory:
 
     def record_exchange(self, session_id: Optional[str], query: str, answer: str):
         if session_id:
-            self.add_turn(session_id, "user", query)
-            self.add_turn(session_id, "assistant", answer)
-
-    def _evict_if_needed(self):
-        while len(self.sessions) > self.MAX_SESSIONS:
-            self.sessions.popitem(last=False)  # Remove oldest
+            self.add_turns(session_id, [{"role": "user", "content": query}, {"role": "assistant", "content": answer}])

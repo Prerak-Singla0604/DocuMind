@@ -1,5 +1,7 @@
-"""Endpoint tests: real FastAPI routes, chunking, BM25, fusion and agent loop;
-Gemini, ChromaDB, embedder, reranker and KG extraction are faked (see conftest)."""
+"""Endpoint tests: real FastAPI routes, chunking, BM25, fusion, agent loop,
+job pipeline and local shared storage; Gemini, the vector store, embedder,
+reranker and KG extraction are faked (see conftest). QUEUE_BACKEND=inline,
+so /ingest finishes the job before responding."""
 import json
 
 import backend.main as main
@@ -27,22 +29,23 @@ def test_health_reports_each_dependency(client):
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "ok"
-    assert set(body["checks"]) == {"chromadb", "bm25", "knowledge_graph", "llm"}
+    assert set(body["checks"]) == {"vector_store", "state_store", "bm25", "knowledge_graph", "llm"}
     assert body["checks"]["bm25"]["chunks"] == 0
     assert body["checks"]["llm"]["checked"] == "config"
 
 
 def test_health_is_503_when_a_dependency_fails(client, fakes, monkeypatch):
     def down():
-        raise ConnectionError("chroma unreachable")
+        raise ConnectionError("vector store unreachable")
 
-    monkeypatch.setattr(fakes["chroma"], "heartbeat", down)
+    monkeypatch.setattr(fakes["vectors"], "ping", down)
 
     resp = client.get("/health")
 
     assert resp.status_code == 503
     assert resp.json()["status"] == "degraded"
-    assert resp.json()["checks"]["chromadb"] == {"status": "error", "latency_ms": resp.json()["checks"]["chromadb"]["latency_ms"], "error": "ConnectionError"}
+    assert resp.json()["checks"]["vector_store"]["status"] == "error"
+    assert resp.json()["checks"]["vector_store"]["error"] == "ConnectionError"
 
 
 def test_deep_health_pings_llm(client, fakes, monkeypatch):
@@ -53,17 +56,70 @@ def test_deep_health_pings_llm(client, fakes, monkeypatch):
     assert pings == [1]
 
 
-def test_ingest_indexes_dense_sparse_and_graph(client, fakes):
+def test_ingest_queues_job_and_job_indexes_everything(client, fakes):
     resp = ingest(client)
 
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["source"] == "design.md"
-    assert body["chunks_indexed"] >= 1
-    assert len(fakes["chroma"].collection.rows) == body["chunks_indexed"]
-    assert BM25Store.get_instance().get_chunk_count() == body["chunks_indexed"]
-    assert len(fakes["kg"].added) == body["chunks_indexed"]
+    assert resp.status_code == 202
+    submitted = resp.json()
+    assert submitted["duplicate"] is False
+    assert submitted["status_url"] == f"/jobs/{submitted['job_id']}"
+
+    job = client.get(submitted["status_url"]).json()
+    assert job["status"] == "succeeded"
+    assert job["filename"] == "design.md"
+    assert job["chunks_indexed"] >= 1
+    assert len(fakes["vectors"].rows) == job["chunks_indexed"]
+    assert BM25Store.get_instance().get_chunk_count() == job["chunks_indexed"]
+    assert len(fakes["kg"].added) == job["chunks_indexed"]
     assert client.get("/documents").json() == {"documents": ["design.md"], "total": 1}
+
+
+def test_unknown_job_is_404(client):
+    assert client.get("/jobs/nope").status_code == 404
+
+
+def test_reuploading_identical_file_is_idempotent(client, fakes):
+    first = ingest(client).json()
+
+    again = ingest(client)
+
+    assert again.status_code == 200
+    assert again.json()["duplicate"] is True
+    assert again.json()["job_id"] == first["job_id"]
+    job = client.get(first["status_url"]).json()
+    assert len(fakes["vectors"].rows) == job["chunks_indexed"]
+    assert BM25Store.get_instance().get_chunk_count() == job["chunks_indexed"]
+
+
+def test_uploading_changed_file_replaces_previous_version(client, fakes):
+    ingest(client, body=DOC)
+    ingest(client, body="Completely rewritten design: retrieval now uses SPLADE.")
+
+    assert client.get("/documents").json()["documents"] == ["design.md"]
+    texts = [doc for _, doc, _ in fakes["vectors"].rows.values()]
+    assert all("SPLADE" in t for t in texts)
+    assert all("SPLADE" in c["text"] for c in BM25Store.get_instance().corpus)
+    assert len(fakes["kg"].removed) == 1  # old version's graph edges dropped
+
+
+def test_failed_job_reports_error_and_can_be_retried(client, fakes, monkeypatch):
+    import backend.ingestion.embedder as embedder
+
+    def broken(texts):
+        raise RuntimeError("embedding backend down")
+
+    monkeypatch.setattr(embedder, "embed_texts", broken)
+    failed = ingest(client).json()
+    job = client.get(failed["status_url"]).json()
+    assert job["status"] == "failed"
+    assert "embedding backend down" in job["error"]
+    assert client.get("/documents").json()["total"] == 0
+
+    from tests.conftest import fake_embed
+    monkeypatch.setattr(embedder, "embed_texts", fake_embed)
+    retried = ingest(client)
+    assert retried.status_code == 202  # a failed upload is not a duplicate
+    assert client.get(retried.json()["status_url"]).json()["status"] == "succeeded"
 
 
 def test_ingest_rejects_unsupported_format(client):
@@ -83,7 +139,13 @@ def test_ingest_rejects_oversized_file(client, monkeypatch):
 
     resp = ingest(client)
 
-    assert resp.status_code == 400
+    assert resp.status_code == 413
+
+
+def test_ingest_ignores_path_components_in_filename(client):
+    job = ingest(client, name="../../etc/design.md").json()
+
+    assert job["filename"] == "design.md"
 
 
 def test_query_returns_grounded_answer_with_sources(client, fakes):
@@ -218,6 +280,7 @@ def test_delete_document_removes_dense_and_sparse_entries(client, fakes):
     assert client.get("/documents").json()["documents"] == ["other.md"]
     sources = {c["metadata"]["source"] for c in BM25Store.get_instance().corpus}
     assert sources == {"other.md"}
+    assert {m["source"] for _, _, m in fakes["vectors"].rows.values()} == {"other.md"}
 
 
 # --- auth, rate limiting, request IDs -----------------------------------------
@@ -235,7 +298,7 @@ def test_protected_routes_require_api_key_when_configured(client, monkeypatch):
     assert client.get("/documents").status_code == 200
 
     ok = client.post("/ingest", files={"file": ("d.md", DOC.encode(), "text/markdown")}, headers={"X-API-Key": "k-beta"})
-    assert ok.status_code == 200
+    assert ok.status_code == 202
 
 
 def test_rate_limit_returns_429_with_retry_after(client, monkeypatch):

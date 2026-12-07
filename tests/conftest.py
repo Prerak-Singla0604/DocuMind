@@ -11,6 +11,13 @@ import os
 # over a developer's .env, so a missed mock can never spend real Gemini quota.
 os.environ["GEMINI_API_KEY"] = "test-key"
 os.environ["LLM_PROVIDER"] = "gemini"
+os.environ["STATE_BACKEND"] = "local"
+os.environ["VECTOR_STORE"] = "chroma"
+os.environ["QUEUE_BACKEND"] = "inline"
+# moto: never touch a real AWS account from tests.
+os.environ["AWS_ACCESS_KEY_ID"] = "testing"
+os.environ["AWS_SECRET_ACCESS_KEY"] = "testing"
+os.environ["AWS_DEFAULT_REGION"] = "us-east-1"
 
 import math
 import re
@@ -18,6 +25,7 @@ import re
 import pytest
 
 from backend.generation.generator import BaseGenerator
+from backend.retrieval.vector_store import VectorStore
 
 
 def _tokens(text):
@@ -36,43 +44,29 @@ def fake_embed(texts):
     return vectors
 
 
-class FakeCollection:
+class FakeVectorStore(VectorStore):
+    """In-memory VectorStore (cosine on pre-normalised vectors)."""
+
     def __init__(self):
         self.rows = {}  # id -> (embedding, document, metadata)
 
-    def get(self, where=None, include=None):
-        ids = [
-            i for i, (_, _, meta) in self.rows.items()
-            if not where or all(meta.get(k) == v for k, v in where.items())
+    def upsert(self, ids, embeddings, documents, metadatas):
+        for i, e, d, m in zip(ids, embeddings, documents, metadatas):
+            self.rows[i] = (e, d, m)
+
+    def search(self, query_embedding, top_k=15):
+        scored = [
+            {"id": i, "text": doc, "metadata": meta, "score": sum(a * b for a, b in zip(emb, query_embedding))}
+            for i, (emb, doc, meta) in self.rows.items()
         ]
-        return {"ids": ids, "metadatas": [self.rows[i][2] for i in ids]}
+        return sorted(scored, key=lambda h: h["score"], reverse=True)[:top_k]
 
     def delete(self, ids):
         for i in ids:
             self.rows.pop(i, None)
 
-
-class FakeChroma:
-    """Stands in for ChromaDBStore (same public surface used by the app)."""
-
-    def __init__(self):
-        self.collection = FakeCollection()
-        self.client = self  # so health check can call client.heartbeat()
-
-    def heartbeat(self):
-        return 1
-
-    def upsert(self, ids, embeddings, documents, metadatas):
-        for i, e, d, m in zip(ids, embeddings, documents, metadatas):
-            self.collection.rows[i] = (e, d, m)
-
-    def dense_search(self, query_embedding, top_k=15):
-        scored = []
-        for i, (emb, doc, meta) in self.collection.rows.items():
-            score = sum(a * b for a, b in zip(emb, query_embedding))
-            scored.append({"id": i, "text": doc, "metadata": meta, "score": score})
-        scored.sort(key=lambda h: h["score"], reverse=True)
-        return scored[:top_k]
+    def ping(self):
+        return None
 
 
 class FakeReranker:
@@ -88,9 +82,13 @@ class FakeReranker:
 class FakeKnowledgeGraph:
     def __init__(self):
         self.added = []
+        self.removed = []
 
     def extract_and_add(self, chunks):
         self.added.extend(chunks)
+
+    def remove_where(self, key, value):
+        self.removed.append((key, value))
 
     def query_graph(self, entities, max_hops=2):
         return []
@@ -137,36 +135,51 @@ class FakeGenerator(BaseGenerator):
         pass
 
 
-@pytest.fixture
-def fakes(tmp_path, monkeypatch):
-    """Wire every singleton/external dependency to a fake; isolate disk state."""
-    # BM25 and the KG persist to relative "data/..." paths: keep them in tmp.
-    monkeypatch.chdir(tmp_path)
-
-    from backend.core.config import settings
+def reset_process_state(monkeypatch):
+    """Forget every per-process cache/singleton: what a brand-new API instance
+    (or a cold Lambda) would see. Shared state on disk / in AWS is untouched."""
+    from backend.core import queue, security, storage
     from backend.core.memory import ConversationMemory
     from backend.generation import provider_factory
-    from backend.retrieval.dense import ChromaDBStore
+    from backend.retrieval import vector_store
     from backend.retrieval.knowledge_graph import KnowledgeGraph
     from backend.retrieval.reranker import Reranker
     from backend.retrieval.sparse import BM25Store
-    from backend.core import security
-    import backend.main as main
+
+    storage.reset_stores()
+    monkeypatch.setattr(BM25Store, "_instance", None)
+    monkeypatch.setattr(KnowledgeGraph, "_instance", None)
+    monkeypatch.setattr(ConversationMemory, "_instance", None)
+    monkeypatch.setattr(Reranker, "_instance", FakeReranker())
+    monkeypatch.setattr(queue, "_queue", None)
+    monkeypatch.setattr(security, "limiter", None)
+    monkeypatch.setattr(vector_store, "_store", None)
+    monkeypatch.setattr(provider_factory, "_generator_cache", None)
+
+
+@pytest.fixture
+def fakes(tmp_path, monkeypatch):
+    """Wire external dependencies to fakes and give each test its own data dir."""
+    from backend.core.config import settings
+    from backend.generation import provider_factory
+    from backend.retrieval import vector_store
+    from backend.retrieval.knowledge_graph import KnowledgeGraph
+    import backend.ingestion.embedder as embedder
     import backend.retrieval.fusion as fusion
 
-    chroma, kg, gen = FakeChroma(), FakeKnowledgeGraph(), FakeGenerator()
-    monkeypatch.setattr(ChromaDBStore, "_instance", chroma)
-    monkeypatch.setattr(Reranker, "_instance", FakeReranker())
+    monkeypatch.setattr(settings, "DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(settings, "STATE_REFRESH_S", 0.0)  # always re-validate shared state
+    monkeypatch.setattr(settings, "API_KEYS", "")
+    reset_process_state(monkeypatch)
+
+    store, kg, gen = FakeVectorStore(), FakeKnowledgeGraph(), FakeGenerator()
+    monkeypatch.setattr(vector_store, "_store", store)
     monkeypatch.setattr(KnowledgeGraph, "_instance", kg)
-    monkeypatch.setattr(BM25Store, "_instance", BM25Store())
-    monkeypatch.setattr(ConversationMemory, "_instance", ConversationMemory())
     monkeypatch.setattr(provider_factory, "_generator_cache", gen)
     monkeypatch.setattr(fusion, "embed_texts", fake_embed)
-    monkeypatch.setattr(main, "embed_texts", fake_embed)
-    monkeypatch.setattr(security, "limiter", security.FixedWindowRateLimiter())
-    monkeypatch.setattr(settings, "API_KEYS", "")
+    monkeypatch.setattr(embedder, "embed_texts", fake_embed)
 
-    return {"chroma": chroma, "kg": kg, "generator": gen}
+    return {"vectors": store, "kg": kg, "generator": gen, "data_dir": tmp_path / "data"}
 
 
 @pytest.fixture
@@ -175,3 +188,31 @@ def client(fakes):
     from backend.main import app
 
     return TestClient(app)
+
+
+@pytest.fixture
+def aws_state(fakes, monkeypatch):
+    """STATE_BACKEND=aws against moto's in-memory S3 + DynamoDB + SQS."""
+    import boto3
+    from moto import mock_aws
+
+    from backend.core import storage
+    from backend.core.config import settings
+
+    with mock_aws():
+        boto3.client("s3", region_name="us-east-1").create_bucket(Bucket="hybridrag-test")
+        boto3.client("dynamodb", region_name="us-east-1").create_table(
+            TableName="hybridrag-test",
+            KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}],
+            AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"}],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        queue_url = boto3.client("sqs", region_name="us-east-1").create_queue(QueueName="hybridrag-test")["QueueUrl"]
+        monkeypatch.setattr(settings, "STATE_BACKEND", "aws")
+        monkeypatch.setattr(settings, "AWS_REGION", "us-east-1")
+        monkeypatch.setattr(settings, "S3_BUCKET", "hybridrag-test")
+        monkeypatch.setattr(settings, "DYNAMODB_TABLE", "hybridrag-test")
+        monkeypatch.setattr(settings, "SQS_QUEUE_URL", queue_url)
+        storage.reset_stores()
+        yield {**fakes, "queue_url": queue_url}
+        storage.reset_stores()

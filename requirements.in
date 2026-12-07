@@ -14,6 +14,10 @@ requests
 google-genai
 ollama
 
+# Shared state, queue and hosted vector store (Phase 3)
+boto3
+pinecone
+
 # Retrieval
 chromadb-client==0.5.23  # must match the chromadb/chroma server image in docker-compose.yml
 rank-bm25
