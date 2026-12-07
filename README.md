@@ -35,7 +35,7 @@ Embeddings and reranking run locally on CPU (GPU optional). Generation, image de
 - **PDF figures and tables**: images in PDFs are described by Gemini Vision, and tables are extracted with pdfplumber. Both are indexed as separate chunks.
 - **Contextual chunking**: each chunk is prefixed with its document name, page and position.
 - **Conversation memory**: `/query` with a `session_id` prepends recent user turns to the query. Memory is in-process.
-- **Streaming**: `/query/stream` streams tokens over Server-Sent Events. It currently does a single retrieval pass, without the agentic retry loop or session memory.
+- **Streaming**: `/query/stream` runs the same agentic loop and session memory as `/query` and streams tokens over Server-Sent Events. If an attempt is judged ungrounded, a `retry` event tells the client to discard it while the rewritten query is tried.
 - **Formats**: PDF, DOCX, PPTX, CSV, XLSX, HTML, Markdown and plain text.
 
 ## Architecture
@@ -75,7 +75,7 @@ graph TD
 | Sparse index | `rank-bm25` (BM25Okapi) |
 | Reranker | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
 | Knowledge graph | NetworkX |
-| LLM | Google Gemini (model set by `GEMINI_MODEL`). Ollama is an optional alternative if you run it yourself. |
+| LLM | Google Gemini via `google-genai` (model set by `GEMINI_MODEL`). Ollama is an optional alternative if you run it yourself. |
 | Frontend | Vanilla JS/CSS served at `/ui` |
 
 ## Getting Started
@@ -99,13 +99,22 @@ Open `http://localhost:8080/ui`. The first request downloads the embedding and r
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `POST` | `/ingest` | Upload a document (`multipart/form-data`, field `file`) |
+| `POST` | `/ingest` 🔑 | Upload a document (`multipart/form-data`, field `file`) |
 | `POST` | `/session` | Create a conversation session |
-| `POST` | `/query` | `{"query": str, "top_k": int, "session_id": str?}`: agentic answer + sources |
-| `POST` | `/query/stream` | Same body, Server-Sent Events stream of `chunks`, `token`, `done` |
+| `POST` | `/query` 🔑 | `{"query": str, "top_k": int, "session_id": str?}`: agentic answer + sources |
+| `POST` | `/query/stream` 🔑 | Same body, Server-Sent Events: `chunks`, `token`, `retry`, `error`, `done` |
 | `GET` | `/documents` | List ingested documents |
-| `DELETE` | `/documents/{filename}` | Remove a document from the dense and sparse indexes |
-| `GET` | `/health` | ChromaDB status and BM25 chunk count |
+| `DELETE` | `/documents/{filename}` 🔑 | Remove a document from the dense and sparse indexes |
+| `GET` | `/health` | Per-dependency status (ChromaDB, BM25, knowledge graph, LLM). Returns 503 if any check fails. `?deep=true` also contacts the LLM. |
+
+🔑 requires an `X-API-Key` header when `API_KEYS` is set. These routes are also rate-limited per key (or per IP when auth is off), and return `429` with a `Retry-After` header.
+
+## Production hardening
+
+- **One LLM client.** Every Gemini call goes through `GeminiGenerator` (`backend/generation/generator.py`), using the `google-genai` SDK: answers, streaming, query rewrites, triple extraction and image description. It applies a per-call timeout (`LLM_TIMEOUT_S`), and retries 429s, 5xx responses and timeouts up to `LLM_MAX_ATTEMPTS` times with exponential backoff and jitter. The SDK's built-in retries are turned off, so this is the only retry policy.
+- **Clean failure modes.** If Gemini is still rate-limited after retries, `/query` returns `429` with `Retry-After`. If it's unreachable, `/query` returns `503`. Other errors return `500` without internal details. Streams report errors in-band as an `error` event, because the `200` header has already been sent. A streamed answer is only retried before its first token, so text the client has already shown is never duplicated.
+- **Structured logs.** Logs are JSON lines via structlog. Each line carries a `request_id`, taken from the caller's `X-Request-ID` header if it's well-formed, otherwise generated, and returned in the response header. A `request_completed` line records the status and duration, and for streams it's written after the body finishes.
+- **Auth and rate limiting.** API keys are compared in constant time. Rate-limit counters are per process, so N instances allow up to N × the limit.
 
 ## Tests
 

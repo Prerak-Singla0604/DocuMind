@@ -1,8 +1,6 @@
 import fitz  # PyMuPDF
-import google.generativeai as genai
-from backend.core.config import settings
+from backend.generation.provider_factory import get_generator
 from typing import List, Dict, Any
-import base64
 import os
 import time
 import structlog
@@ -56,15 +54,9 @@ def describe_image_with_gemini(image_bytes: bytes, ext: str, page_num: int) -> s
     Uses the free-tier multimodal endpoint.
     """
     _rate_limit()
-    
-    genai.configure(api_key=settings.GEMINI_API_KEY)
-    model = genai.GenerativeModel(settings.GEMINI_MODEL)
-    
-    # Gemini accepts raw image bytes
-    import PIL.Image
-    import io
-    image = PIL.Image.open(io.BytesIO(image_bytes))
-    
+
+    mime_type = "image/jpeg" if ext.lower() in ("jpg", "jpeg") else f"image/{ext.lower()}"
+
     prompt = """Describe this image/diagram/chart in detail for a search index.
 Include:
 - What type of visual this is (chart, diagram, photo, table, flowchart, etc.)
@@ -75,8 +67,7 @@ Include:
 Be thorough and factual. This description will be used for search retrieval."""
     
     try:
-        response = model.generate_content([prompt, image])
-        return response.text
+        return get_generator().complete(prompt, image=(image_bytes, mime_type))
     except Exception as e:
         logger.warning("Gemini vision failed", page=page_num, error=str(e))
         return ""

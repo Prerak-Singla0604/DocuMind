@@ -11,7 +11,7 @@ tenacity
 requests
 
 # LLM providers
-google-generativeai
+google-genai
 ollama
 
 # Retrieval

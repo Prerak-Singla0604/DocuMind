@@ -17,6 +17,8 @@ import re
 
 import pytest
 
+from backend.generation.generator import BaseGenerator
+
 
 def _tokens(text):
     return set(re.findall(r"\w+", text.lower()))
@@ -93,21 +95,46 @@ class FakeKnowledgeGraph:
     def query_graph(self, entities, max_hops=2):
         return []
 
+    def get_stats(self):
+        return {"nodes": 0, "edges": 0}
 
-class FakeGenerator:
-    """Records prompts and returns a scripted sequence of answers."""
+
+class FakeGenerator(BaseGenerator):
+    """Scripted LLM. Uses the real BaseGenerator.generate/generate_stream,
+    so prompt building, citation parsing and NOT_FOUND handling are exercised."""
 
     def __init__(self, answers=None):
         self.answers = list(answers or [])
-        self.calls = []
+        self.calls = []  # (query, chunks) for every answer generation
+        self.prompts = []  # every raw prompt sent to complete()/stream()
+
+    def _next(self):
+        return self.answers.pop(0) if self.answers else "The answer is supported by the context [1]."
 
     def generate(self, query, chunks):
         self.calls.append((query, chunks))
-        if not chunks:
-            return "Not found in documents.", []
-        if self.answers:
-            return self.answers.pop(0), [chunks[0]["metadata"]["source"]]
-        return "The answer is supported by the context [1].", [chunks[0]["metadata"]["source"]]
+        return super().generate(query, chunks)
+
+    def generate_stream(self, query, chunks):
+        self.calls.append((query, chunks))
+        return super().generate_stream(query, chunks)
+
+    def complete(self, prompt, image=None):
+        self.prompts.append(prompt)
+        return self._next()
+
+    def stream(self, prompt):
+        self.prompts.append(prompt)
+        answer = self._next()
+        if isinstance(answer, Exception):
+            raise answer
+        # Split into a few tokens to look like a real stream.
+        words = answer.split(" ")
+        for i, w in enumerate(words):
+            yield w + (" " if i < len(words) - 1 else "")
+
+    def ping(self):
+        pass
 
 
 @pytest.fixture
@@ -116,12 +143,14 @@ def fakes(tmp_path, monkeypatch):
     # BM25 and the KG persist to relative "data/..." paths: keep them in tmp.
     monkeypatch.chdir(tmp_path)
 
+    from backend.core.config import settings
     from backend.core.memory import ConversationMemory
     from backend.generation import provider_factory
     from backend.retrieval.dense import ChromaDBStore
     from backend.retrieval.knowledge_graph import KnowledgeGraph
     from backend.retrieval.reranker import Reranker
     from backend.retrieval.sparse import BM25Store
+    from backend.core import security
     import backend.main as main
     import backend.retrieval.fusion as fusion
 
@@ -134,6 +163,8 @@ def fakes(tmp_path, monkeypatch):
     monkeypatch.setattr(provider_factory, "_generator_cache", gen)
     monkeypatch.setattr(fusion, "embed_texts", fake_embed)
     monkeypatch.setattr(main, "embed_texts", fake_embed)
+    monkeypatch.setattr(security, "limiter", security.FixedWindowRateLimiter())
+    monkeypatch.setattr(settings, "API_KEYS", "")
 
     return {"chroma": chroma, "kg": kg, "generator": gen}
 
