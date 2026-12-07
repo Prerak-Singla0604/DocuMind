@@ -1,34 +1,42 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException
-from pydantic import BaseModel  # pyrefly: ignore [missing-import]
-from fastapi.responses import JSONResponse  # pyrefly: ignore [missing-import]
-import uuid
+import json
+import os
+import shutil
+import tempfile
 import time
-from backend.ingestion.loaders import load_document
+import uuid
+from typing import Optional
+
+import structlog
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from backend.core.config import settings
+from backend.core.memory import ConversationMemory
+from backend.core.observability import RequestContextMiddleware, configure_logging
+from backend.core.security import rate_limited, require_api_key
+from backend.generation.generator import LLMError, LLMRateLimitError
+from backend.generation.provider_factory import get_generator
 from backend.ingestion.chunker import chunk_document
 from backend.ingestion.embedder import embed_texts
-from backend.retrieval.dense import ChromaDBStore
-from backend.retrieval.sparse import BM25Store
-from backend.retrieval.fusion import hybrid_search
-from backend.generation.provider_factory import get_generator
-from backend.core.config import settings
-from backend.ingestion.visual_extractor import extract_visual_chunks
+from backend.ingestion.loaders import load_document
 from backend.ingestion.table_extractor import extract_tables_from_pdf
-from backend.core.memory import ConversationMemory
+from backend.ingestion.visual_extractor import extract_visual_chunks
+from backend.retrieval.agent import agentic_events, agentic_query
+from backend.retrieval.dense import ChromaDBStore
 from backend.retrieval.knowledge_graph import KnowledgeGraph
-from backend.retrieval.agent import agentic_query
-from fastapi.responses import StreamingResponse  # pyrefly: ignore [missing-import]
-from backend.generation.streaming import stream_gemini_response
-import structlog  # pyrefly: ignore [missing-import]
-from typing import Optional
-import shutil
-import os
-import tempfile
+from backend.retrieval.sparse import BM25Store
 
+configure_logging(settings.LOG_LEVEL)
 logger = structlog.get_logger()
-app = FastAPI(title="Zero Cost RAG Pipeline")
+app = FastAPI(title="HybridRAG-Engine")
+app.add_middleware(RequestContextMiddleware)
+
+if not settings.api_keys:
+    logger.warning("auth_disabled", hint="set API_KEYS to require an X-API-Key header")
 
 @app.post("/ingest")
-def ingest_document(file: UploadFile = File(...)):
+def ingest_document(file: UploadFile = File(...), _client: str = Depends(rate_limited("ingest", "RATE_LIMIT_INGEST_PER_MIN"))):
     start_time = time.time()
     temp_dir = tempfile.gettempdir()
     temp_file_path = os.path.join(temp_dir, f"{uuid.uuid4()}_{file.filename}")
@@ -106,7 +114,7 @@ def ingest_document(file: UploadFile = File(...)):
         kg.extract_and_add(kg_chunks)
 
         duration_ms = int((time.time() - start_time) * 1000)
-        logger.info("Ingestion complete", filename=file.filename, chunks=len(chunks), duration_ms=duration_ms)
+        logger.info("ingestion_complete", filename=file.filename, chunks=len(chunks), duration_ms=duration_ms)
         
         return {
             "chunks_indexed": len(chunks),
@@ -121,9 +129,20 @@ def ingest_document(file: UploadFile = File(...)):
             os.remove(temp_file_path)
 
 class QueryRequest(BaseModel):
-    query: str
-    top_k: int = settings.TOP_K_DEFAULT
+    query: str = Field(min_length=1, max_length=2000)
+    top_k: int = Field(default=settings.TOP_K_DEFAULT, ge=1, le=50)
     session_id: Optional[str] = None
+
+
+def _llm_http_error(exc: LLMError) -> HTTPException:
+    if isinstance(exc, LLMRateLimitError):
+        return HTTPException(
+            status_code=429,
+            detail="The language model is rate limited. Please retry shortly.",
+            headers={"Retry-After": str(exc.retry_after_s)},
+        )
+    return HTTPException(status_code=503, detail="The language model is temporarily unavailable.")
+
 
 @app.post("/session")
 def create_session():
@@ -131,80 +150,94 @@ def create_session():
     session_id = memory.create_session()
     return {"session_id": session_id}
 
+
 @app.post("/query")
-def query_documents(request: QueryRequest):
+def query_documents(request: QueryRequest, _client: str = Depends(rate_limited("query", "RATE_LIMIT_QUERY_PER_MIN"))):
+    memory = ConversationMemory.get_instance()
     try:
-        memory = ConversationMemory.get_instance()
-        effective_query = request.query
-
-        if request.session_id:
-            history = memory.get_history(request.session_id, last_n=4)
-            if history:
-                context_hint = " ".join([
-                    h["content"][:100] for h in history if h["role"] == "user"
-                ])
-                effective_query = f"{context_hint} {request.query}"
-
-        # 1. Agentic Retrieval & Generation
-        result = agentic_query(effective_query, request.top_k)
-        
-        if request.session_id:
-            memory.add_turn(request.session_id, "user", request.query)
-            memory.add_turn(request.session_id, "assistant", result["answer"])
-                    
-        return {
-            "answer": result["answer"],
-            "sources": result["sources"],
-            "chunks": result["chunks"],
-            "latency_ms": result["latency_ms"],
-            "attempts": result["attempts"]
-        }
-    except Exception as e:
-        logger.error(f"Query failed: {str(e)}")
+        result = agentic_query(memory.contextualize(request.session_id, request.query), request.top_k)
+    except LLMError as exc:
+        logger.warning("query_llm_error", error=str(exc))
+        raise _llm_http_error(exc)
+    except Exception:
+        logger.exception("query_failed")
         raise HTTPException(status_code=500, detail="Internal server error during query processing")
 
+    memory.record_exchange(request.session_id, request.query, result["answer"])
+    return {
+        "answer": result["answer"],
+        "sources": result["sources"],
+        "chunks": result["chunks"],
+        "latency_ms": result["latency_ms"],
+        "attempts": result["attempts"],
+    }
+
+
 @app.post("/query/stream")
-def query_documents_stream(request: QueryRequest):
-    """SSE streaming endpoint for real-time token output."""
-    retrieval_res = hybrid_search(request.query, request.top_k)
-    chunks = retrieval_res["chunks"]
-    
+def query_documents_stream(request: QueryRequest, _client: str = Depends(rate_limited("query", "RATE_LIMIT_QUERY_PER_MIN"))):
+    """Server-Sent Events over the same agentic loop and session memory as /query.
+
+    Events: chunks (retrieved context), token, retry (discard the streamed
+    attempt; a rewritten query is being tried), error, done (final sources).
+    """
+    memory = ConversationMemory.get_instance()
+    effective_query = memory.contextualize(request.session_id, request.query)
+
+    def sse(payload: dict) -> str:
+        return f"data: {json.dumps(payload)}\n\n"
+
     def event_stream():
-        # First, send the chunks metadata
-        import json
-        yield f"data: {json.dumps({'type': 'chunks', 'data': chunks})}\n\n"
-        
-        # Then stream tokens
-        for token in stream_gemini_response(request.query, chunks):
-            yield f"data: {json.dumps({'type': 'token', 'data': token})}\n\n"
-        
-        yield f"data: {json.dumps({'type': 'done'})}\n\n"
-    
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+        try:
+            for kind, payload in agentic_events(effective_query, request.top_k, stream=True):
+                if kind == "result":
+                    memory.record_exchange(request.session_id, request.query, payload["answer"])
+                    yield sse({"type": "done", "sources": payload["sources"], "attempts": payload["attempts"]})
+                else:
+                    yield sse({"type": kind, "data": payload})
+        except LLMError as exc:
+            # Headers (200) are already sent, so errors are reported in-band.
+            logger.warning("stream_llm_error", error=str(exc))
+            status = 429 if isinstance(exc, LLMRateLimitError) else 503
+            yield sse({"type": "error", "status": status, "message": _llm_http_error(exc).detail})
+        except Exception:
+            logger.exception("stream_failed")
+            yield sse({"type": "error", "status": 500, "message": "Internal server error"})
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+def _timed_check(fn) -> dict:
+    start = time.perf_counter()
+    try:
+        detail = fn() or {}
+        return {"status": "ok", "latency_ms": int((time.perf_counter() - start) * 1000), **detail}
+    except Exception as exc:
+        return {"status": "error", "latency_ms": int((time.perf_counter() - start) * 1000), "error": type(exc).__name__}
+
 
 @app.get("/health")
-async def health_check():
-    chroma_status = "ok"
-    bm25_chunks = 0
-    
-    try:
-        chroma = ChromaDBStore.get_instance()
-        chroma.client.heartbeat()
-    except Exception:
-        chroma_status = "error"
-        
-    try:
-        bm25 = BM25Store.get_instance()
-        bm25_chunks = bm25.get_chunk_count()
-    except Exception:
-        pass
-        
-    return {
-        "status": "ok",
-        "chromadb": chroma_status,
-        "bm25_chunks": bm25_chunks,
-        "gemini": "ok" if settings.LLM_PROVIDER == "gemini" else "N/A"
+def health_check(deep: bool = False):
+    """Per-dependency status. 200 when every check passes, 503 otherwise.
+
+    The LLM is only contacted with ?deep=true (a model-metadata lookup, not a
+    generation), so frequent liveness probes don't spend API quota.
+    """
+    def llm():
+        if settings.LLM_PROVIDER.lower() == "gemini" and not settings.GEMINI_API_KEY:
+            raise RuntimeError("GEMINI_API_KEY not set")
+        if deep:
+            get_generator().ping()
+        return {"provider": settings.LLM_PROVIDER, "checked": "live" if deep else "config"}
+
+    checks = {
+        "chromadb": _timed_check(lambda: ChromaDBStore.get_instance().client.heartbeat() and None),
+        "bm25": _timed_check(lambda: {"chunks": BM25Store.get_instance().get_chunk_count()}),
+        "knowledge_graph": _timed_check(lambda: KnowledgeGraph.get_instance().get_stats()),
+        "llm": _timed_check(llm),
     }
+    healthy = all(c["status"] == "ok" for c in checks.values())
+    return JSONResponse(status_code=200 if healthy else 503, content={"status": "ok" if healthy else "degraded", "checks": checks})
+
 
 @app.get("/documents")
 def list_documents():
@@ -219,7 +252,7 @@ def list_documents():
     return {"documents": list(sources), "total": len(sources)}
 
 @app.delete("/documents/{filename}")
-def delete_document(filename: str):
+def delete_document(filename: str, _client: str = Depends(require_api_key)):
     """Delete all chunks for a specific document."""
     chroma = ChromaDBStore.get_instance()
     # Find all IDs with this source
@@ -245,16 +278,15 @@ def delete_document(filename: str):
     return {"deleted": filename, "chunks_removed": len(results["ids"])}
 
 @app.exception_handler(Exception)
-async def global_exception_handler(request, exc):
-    logger.error(f"Unhandled exception: {exc}")
+async def global_exception_handler(request: Request, exc: Exception):
+    logger.error("unhandled_exception", error=type(exc).__name__, exc_info=exc)
     return JSONResponse(
         status_code=500,
         content={"error": "Internal server error"},
     )
 
 # Mount Frontend UI
-from fastapi.staticfiles import StaticFiles  # pyrefly: ignore [missing-import]
-import os
+from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 ui_path = os.path.join(os.path.dirname(__file__), "ui")
 if os.path.exists(ui_path):

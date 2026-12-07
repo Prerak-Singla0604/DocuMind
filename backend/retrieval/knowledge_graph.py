@@ -1,8 +1,7 @@
 import networkx as nx
 import pickle
 import os
-import google.generativeai as genai
-from backend.core.config import settings
+from backend.generation.provider_factory import get_generator
 from typing import List, Dict, Any, Tuple
 import json
 import re
@@ -27,9 +26,8 @@ class KnowledgeGraph:
         self._load()
     
     def extract_and_add(self, chunks: List[Dict[str, Any]]):
-        """Extract entity-relationship triples from chunks via Gemini."""
-        genai.configure(api_key=settings.GEMINI_API_KEY)
-        model = genai.GenerativeModel(settings.GEMINI_MODEL)
+        """Extract entity-relationship triples from chunks via the configured LLM."""
+        generator = get_generator()
         
         for chunk in chunks:
             try:
@@ -47,8 +45,7 @@ Rules:
 Text:
 {chunk['text'][:1500]}"""
                 
-                response = model.generate_content(prompt)
-                content = response.text.strip()
+                content = generator.complete(prompt).strip()
                 
                 # Parse JSON from response
                 if "```json" in content:

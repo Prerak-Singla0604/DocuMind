@@ -42,19 +42,19 @@ class ConversationMemory:
             return []
         return self.sessions[session_id][-last_n:]
     
-    def contextualize_query(self, session_id: str, query: str) -> str:
-        """Rewrites the user query using chat history for standalone meaning."""
-        history = self.get_history(session_id, last_n=4)
-        if not history:
+    def contextualize(self, session_id: Optional[str], query: str) -> str:
+        """Prefix the query with the session's recent user turns so follow-up
+        questions ("and how is it reranked?") retrieve the right context."""
+        if not session_id:
             return query
-        
-        # Build history string for the LLM to contextualize
-        history_str = "\n".join([
-            f"{'User' if h['role'] == 'user' else 'Assistant'}: {h['content'][:200]}"
-            for h in history
-        ])
-        return query, history_str  # Pass both to the generator
-    
+        previous = [h["content"][:100] for h in self.get_history(session_id, last_n=4) if h["role"] == "user"]
+        return " ".join(previous + [query]) if previous else query
+
+    def record_exchange(self, session_id: Optional[str], query: str, answer: str):
+        if session_id:
+            self.add_turn(session_id, "user", query)
+            self.add_turn(session_id, "assistant", answer)
+
     def _evict_if_needed(self):
         while len(self.sessions) > self.MAX_SESSIONS:
             self.sessions.popitem(last=False)  # Remove oldest
