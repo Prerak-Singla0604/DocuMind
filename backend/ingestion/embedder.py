@@ -1,9 +1,8 @@
 import os
-from sentence_transformers import SentenceTransformer
 from typing import List
 
 # Setup device and batch size based on env vars
-DEVICE = os.getenv("EMBED_DEVICE", "cuda")
+DEVICE = os.getenv("EMBED_DEVICE", "cpu")
 BATCH_SIZE = int(os.getenv("EMBED_BATCH_SIZE", "32"))
 
 class Embedder:
@@ -16,6 +15,9 @@ class Embedder:
         return cls._instance
 
     def __init__(self):
+        # Imported lazily so the API (and tests) can start without torch installed.
+        from sentence_transformers import SentenceTransformer
+
         # Load the BGE model. Will download on first run.
         self.model = SentenceTransformer("BAAI/bge-base-en-v1.5", device=DEVICE)
 
