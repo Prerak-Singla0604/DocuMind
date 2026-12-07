@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     
     TOP_K_DEFAULT: int = 15
     EMBED_BATCH_SIZE: int = 32
-    EMBED_DEVICE: str = "cuda"
+    EMBED_DEVICE: str = "cpu"
     
     LOG_LEVEL: str = "INFO"
     MAX_FILE_SIZE_MB: int = 50

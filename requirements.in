@@ -1,0 +1,34 @@
+# Direct dependencies. Pinned versions live in requirements.txt
+# Regenerate: see "Updating dependencies" in README.
+fastapi
+uvicorn[standard]
+python-multipart
+pydantic
+pydantic-settings
+python-dotenv
+structlog
+tenacity
+requests
+
+# LLM providers
+google-generativeai
+ollama
+
+# Retrieval
+chromadb-client==0.5.23  # must match the chromadb/chroma server image in docker-compose.yml
+rank-bm25
+networkx
+sentence-transformers
+torch
+
+# Ingestion
+langchain-text-splitters
+beautifulsoup4
+python-docx
+PyMuPDF
+pdfplumber
+python-pptx
+pandas
+openpyxl
+tabulate
+Pillow
