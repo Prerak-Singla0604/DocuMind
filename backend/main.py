@@ -1,9 +1,6 @@
 import json
-import os
-import shutil
-import tempfile
 import time
-import uuid
+from contextlib import asynccontextmanager
 from typing import Optional
 
 import structlog
@@ -14,119 +11,64 @@ from pydantic import BaseModel, Field
 from backend.core.config import settings
 from backend.core.memory import ConversationMemory
 from backend.core.observability import RequestContextMiddleware, configure_logging
+from backend.core.queue import requeue_pending
 from backend.core.security import rate_limited, require_api_key
+from backend.core.storage import get_kv_store
 from backend.generation.generator import LLMError, LLMRateLimitError
 from backend.generation.provider_factory import get_generator
-from backend.ingestion.chunker import chunk_document
-from backend.ingestion.embedder import embed_texts
-from backend.ingestion.loaders import load_document
-from backend.ingestion.table_extractor import extract_tables_from_pdf
-from backend.ingestion.visual_extractor import extract_visual_chunks
+from backend.ingestion import jobs
 from backend.retrieval.agent import agentic_events, agentic_query
-from backend.retrieval.dense import ChromaDBStore
 from backend.retrieval.knowledge_graph import KnowledgeGraph
 from backend.retrieval.sparse import BM25Store
+from backend.retrieval.vector_store import get_vector_store
 
 configure_logging(settings.LOG_LEVEL)
 logger = structlog.get_logger()
-app = FastAPI(title="HybridRAG-Engine")
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    requeue_pending()  # local queue only: resume jobs a previous process left behind
+    yield
+
+
+app = FastAPI(title="HybridRAG-Engine", lifespan=lifespan)
 app.add_middleware(RequestContextMiddleware)
 
 if not settings.api_keys:
     logger.warning("auth_disabled", hint="set API_KEYS to require an X-API-Key header")
 
-@app.post("/ingest")
+
+@app.post("/ingest", status_code=202)
 def ingest_document(file: UploadFile = File(...), _client: str = Depends(rate_limited("ingest", "RATE_LIMIT_INGEST_PER_MIN"))):
-    start_time = time.time()
-    temp_dir = tempfile.gettempdir()
-    temp_file_path = os.path.join(temp_dir, f"{uuid.uuid4()}_{file.filename}")
-    
+    """Accept an upload and queue it for indexing. Returns immediately with a
+    job ID; poll GET /jobs/{job_id}. Re-uploading identical bytes returns the
+    existing job (`duplicate: true`) instead of indexing again."""
+    max_bytes = settings.MAX_FILE_SIZE_MB * 1024 * 1024
+    data = file.file.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise HTTPException(status_code=413, detail=f"File exceeds maximum size of {settings.MAX_FILE_SIZE_MB}MB")
     try:
-        # 1. Save uploaded file temporarily
-        with open(temp_file_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-            
-        file_size = os.path.getsize(temp_file_path)
-        if file_size > settings.MAX_FILE_SIZE_MB * 1024 * 1024:
-            raise HTTPException(status_code=400, detail=f"File exceeds maximum size of {settings.MAX_FILE_SIZE_MB}MB")
+        job, duplicate = jobs.submit_upload(file.filename, file.content_type, data)
+    except jobs.InvalidUpload as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    # 202: new work queued. 200: these bytes were already queued/indexed.
+    return JSONResponse(status_code=200 if duplicate else 202, content=_job_view(job, duplicate=duplicate))
 
-        # 2. Extract Text
-        try:
-            text = load_document(temp_file_path, file.content_type)
-        except Exception as e:
-            raise HTTPException(status_code=422, detail=f"Failed to process file: {str(e)}")
 
-        if not text.strip():
-            raise HTTPException(status_code=422, detail="Extracted text is empty")
+def _job_view(job: dict, **extra) -> dict:
+    public = ("job_id", "status", "filename", "content_hash", "created_at", "started_at", "finished_at",
+              "duration_ms", "attempts", "chunks_indexed", "visual_chunks", "table_chunks", "error")
+    return {**{k: job[k] for k in public if k in job}, "status_url": f"/jobs/{job['job_id']}", **extra}
 
-        # 3. Chunk Text
-        chunks = chunk_document(text, file.filename)
-        chunk_texts = [c.text for c in chunks]
-        
-        # 4. Embed Chunks
-        embeddings = embed_texts(chunk_texts)
-        
-        # 5. Store in ChromaDB (Dense)
-        chroma = ChromaDBStore.get_instance()
-        ids = [str(uuid.uuid4()) for _ in chunks]
-        metadatas = [c.metadata for c in chunks]
-        
-        chroma.upsert(ids, embeddings, chunk_texts, metadatas)
-        
-        # 6. Store in BM25 (Sparse)
-        bm25 = BM25Store.get_instance()
-        sparse_chunks = []
-        for i in range(len(chunks)):
-            sparse_chunks.append({
-                "id": ids[i],
-                "text": chunk_texts[i],
-                "metadata": metadatas[i]
-            })
 
-        # 4b. Extract visual content (images/diagrams) — PDF only
-        visual_chunks = []
-        table_chunks = []
-        ext = file.filename.split('.')[-1].lower()
-        if ext == 'pdf':
-            visual_chunks = extract_visual_chunks(temp_file_path, file.filename)
-            table_chunks = extract_tables_from_pdf(temp_file_path, file.filename)
+@app.get("/jobs/{job_id}")
+def get_job(job_id: str):
+    job = jobs.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return _job_view(job)
 
-        # 4c. Embed visual + table chunks
-        extra_texts = [vc["text"] for vc in visual_chunks] + [tc["text"] for tc in table_chunks]
-        extra_metadatas = [vc["metadata"] for vc in visual_chunks] + [tc["metadata"] for tc in table_chunks]
-        if extra_texts:
-            extra_embeddings = embed_texts(extra_texts)
-            extra_ids = [str(uuid.uuid4()) for _ in extra_texts]
-            chroma.upsert(extra_ids, extra_embeddings, extra_texts, extra_metadatas)
-            # Add to BM25
-            for j in range(len(extra_texts)):
-                sparse_chunks.append({
-                    "id": extra_ids[j],
-                    "text": extra_texts[j],
-                    "metadata": extra_metadatas[j]
-                })
-
-        bm25.build(sparse_chunks)
-
-        # 7. Build Knowledge Graph (async-safe — runs in background)
-        kg = KnowledgeGraph.get_instance()
-        kg_chunks = [{"text": c.text, "metadata": c.metadata} for c in chunks]
-        kg.extract_and_add(kg_chunks)
-
-        duration_ms = int((time.time() - start_time) * 1000)
-        logger.info("ingestion_complete", filename=file.filename, chunks=len(chunks), duration_ms=duration_ms)
-        
-        return {
-            "chunks_indexed": len(chunks),
-            "visual_chunks": len(visual_chunks),
-            "table_chunks": len(table_chunks),
-            "source": file.filename,
-            "duration_ms": duration_ms
-        }
-        
-    finally:
-        if os.path.exists(temp_file_path):
-            os.remove(temp_file_path)
 
 class QueryRequest(BaseModel):
     query: str = Field(min_length=1, max_length=2000)
@@ -229,8 +171,17 @@ def health_check(deep: bool = False):
             get_generator().ping()
         return {"provider": settings.LLM_PROVIDER, "checked": "live" if deep else "config"}
 
+    def vector_store():
+        get_vector_store().ping()
+        return {"backend": settings.VECTOR_STORE}
+
+    def state_store():
+        get_kv_store().get("health#probe")  # a read round-trip (DynamoDB or local dir)
+        return {"backend": settings.STATE_BACKEND}
+
     checks = {
-        "chromadb": _timed_check(lambda: ChromaDBStore.get_instance().client.heartbeat() and None),
+        "vector_store": _timed_check(vector_store),
+        "state_store": _timed_check(state_store),
         "bm25": _timed_check(lambda: {"chunks": BM25Store.get_instance().get_chunk_count()}),
         "knowledge_graph": _timed_check(lambda: KnowledgeGraph.get_instance().get_stats()),
         "llm": _timed_check(llm),
@@ -241,55 +192,28 @@ def health_check(deep: bool = False):
 
 @app.get("/documents")
 def list_documents():
-    """List all ingested documents."""
-    chroma = ChromaDBStore.get_instance()
-    # Get all unique sources from ChromaDB metadata
-    results = chroma.collection.get(include=["metadatas"])
-    sources = set()
-    for meta in results["metadatas"]:
-        if meta:
-            sources.add(meta.get("source", "unknown"))
-    return {"documents": list(sources), "total": len(sources)}
+    """Documents whose indexing has finished."""
+    docs = jobs.list_documents()
+    return {"documents": docs, "total": len(docs)}
+
 
 @app.delete("/documents/{filename}")
 def delete_document(filename: str, _client: str = Depends(require_api_key)):
-    """Delete all chunks for a specific document."""
-    chroma = ChromaDBStore.get_instance()
-    # Find all IDs with this source
-    results = chroma.collection.get(
-        where={"source": filename},
-        include=["metadatas"]
-    )
-    if results["ids"]:
-        chroma.collection.delete(ids=results["ids"])
-    
-    # Rebuild BM25 without this document
-    from backend.retrieval.sparse import _tokenize
-    from rank_bm25 import BM25Okapi  # pyrefly: ignore [missing-import]
-    bm25 = BM25Store.get_instance()
-    bm25.corpus = [c for c in bm25.corpus if c["metadata"].get("source") != filename]
-    if bm25.corpus:
-        tokenized = [_tokenize(c["text"]) for c in bm25.corpus]
-        bm25.bm25 = BM25Okapi(tokenized)
-    else:
-        bm25.bm25 = None
-    bm25.save()
-    
-    return {"deleted": filename, "chunks_removed": len(results["ids"])}
+    """Remove a document from the vector store, BM25 corpus and knowledge graph."""
+    return {"deleted": filename, "chunks_removed": jobs.delete_document(filename)}
+
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     logger.error("unhandled_exception", error=type(exc).__name__, exc_info=exc)
-    return JSONResponse(
-        status_code=500,
-        content={"error": "Internal server error"},
-    )
+    return JSONResponse(status_code=500, content={"error": "Internal server error"})
+
 
 # Mount Frontend UI
+import os  # noqa: E402
+
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 ui_path = os.path.join(os.path.dirname(__file__), "ui")
 if os.path.exists(ui_path):
     app.mount("/ui", StaticFiles(directory=ui_path, html=True), name="ui")
-
-

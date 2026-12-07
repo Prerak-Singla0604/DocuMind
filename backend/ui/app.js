@@ -127,13 +127,26 @@ document.addEventListener('DOMContentLoaded', () => {
             });
             
             const data = await res.json();
-            if (res.ok) {
-                uploadStatus.classList.add('status-success');
-                uploadStatus.textContent = `Success! Indexed ${data.chunks_indexed} chunks.`;
-                checkHealth(); // Update chunk count
-            } else {
+            if (!res.ok) {
                 uploadStatus.classList.add('status-error');
                 uploadStatus.textContent = data.detail || 'Upload failed.';
+            } else {
+                // Ingestion is asynchronous: poll the job until it finishes.
+                let job = data;
+                uploadStatus.textContent = data.duplicate ? 'Already uploaded, checking status...' : 'Queued for indexing...';
+                while (job.status === 'queued' || job.status === 'processing') {
+                    await new Promise(r => setTimeout(r, 1500));
+                    uploadStatus.textContent = `Indexing ${file.name} (${job.status})...`;
+                    job = await (await apiFetch(`${API_BASE}${data.status_url}`)).json();
+                }
+                if (job.status === 'succeeded') {
+                    uploadStatus.classList.add('status-success');
+                    uploadStatus.textContent = `Indexed ${job.chunks_indexed} chunks${data.duplicate ? ' (already indexed)' : ''}.`;
+                } else {
+                    uploadStatus.classList.add('status-error');
+                    uploadStatus.textContent = `Indexing failed: ${job.error || 'unknown error'}`;
+                }
+                checkHealth(); // Update chunk count
             }
         } catch (err) {
             uploadStatus.classList.add('status-error');

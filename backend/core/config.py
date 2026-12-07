@@ -34,6 +34,29 @@ class Settings(BaseSettings):
     RATE_LIMIT_QUERY_PER_MIN: int = 30
     RATE_LIMIT_INGEST_PER_MIN: int = 5
 
+    # --- Shared state (Phase 3) ---
+    # local: everything under DATA_DIR (shareable via a volume); aws: S3 + DynamoDB.
+    STATE_BACKEND: str = "local"
+    DATA_DIR: str = "data"
+    # chroma (local server) | pinecone (hosted, reachable from Lambda)
+    VECTOR_STORE: str = "chroma"
+    # local: background thread in the API process; inline: synchronous (tests);
+    # sqs: SQS queue consumed by the worker Lambda.
+    QUEUE_BACKEND: str = "local"
+    # Max seconds an instance may serve a cached BM25 corpus / graph before
+    # checking the shared store for a newer version.
+    STATE_REFRESH_S: float = 2.0
+    SESSION_TTL_DAYS: int = 7
+
+    AWS_REGION: str = "us-east-1"
+    S3_BUCKET: str = ""
+    DYNAMODB_TABLE: str = ""
+    SQS_QUEUE_URL: str = ""
+
+    PINECONE_API_KEY: str = ""
+    PINECONE_INDEX: str = "hybridrag"
+    PINECONE_NAMESPACE: str = "default"
+
     @property
     def api_keys(self) -> set:
         return {k.strip() for k in self.API_KEYS.split(",") if k.strip()}

@@ -17,7 +17,7 @@ Retrieval combines three signals:
 
 - **Dense search**: `BAAI/bge-base-en-v1.5` embeddings stored in ChromaDB.
 - **Sparse search**: BM25 keyword scoring.
-- **Knowledge graph**: entity–relation triples extracted by Gemini at ingestion time and stored in a NetworkX graph.
+- **Knowledge graph**: entity–relation triples extracted by Gemini at ingestion time, held in a NetworkX graph.
 
 Dense and sparse results are merged with Reciprocal Rank Fusion (RRF), reordered by a cross-encoder, and extended with knowledge-graph facts before generation.
 
@@ -34,7 +34,8 @@ Embeddings and reranking run locally on CPU (GPU optional). Generation, image de
 - **Knowledge graph (GraphRAG)**: up to 5 triples per chunk are extracted during ingestion. At query time, capitalised entities in the question are matched in the graph and expanded up to 2 hops.
 - **PDF figures and tables**: images in PDFs are described by Gemini Vision, and tables are extracted with pdfplumber. Both are indexed as separate chunks.
 - **Contextual chunking**: each chunk is prefixed with its document name, page and position.
-- **Conversation memory**: `/query` with a `session_id` prepends recent user turns to the query. Memory is in-process.
+- **Conversation memory**: a `session_id` on `/query` or `/query/stream` prepends recent user turns to the query. Sessions live in the shared store and expire after `SESSION_TTL_DAYS`.
+- **Asynchronous, idempotent ingestion**: `/ingest` stores the file, queues a job and returns `202` with a job ID. A worker does the indexing. Re-uploading the same bytes returns the existing job, and uploading a changed file under the same name replaces the old version.
 - **Streaming**: `/query/stream` runs the same agentic loop and session memory as `/query` and streams tokens over Server-Sent Events. If an attempt is judged ungrounded, a `retry` event tells the client to discard it while the rewritten query is tried.
 - **Formats**: PDF, DOCX, PPTX, CSV, XLSX, HTML, Markdown and plain text.
 
@@ -42,35 +43,51 @@ Embeddings and reranking run locally on CPU (GPU optional). Generation, image de
 
 ```mermaid
 graph TD
-    subgraph Ingestion
-        A[Upload PDF/DOCX/PPTX/CSV/...] --> B[Text, table and figure extraction]
-        B --> C[Contextual chunks]
-        C --> D[BGE embeddings]
-        D --> E[(ChromaDB)]
-        C --> F[(BM25 index, pickled to data/)]
-        C --> G[Gemini triple extraction]
-        G --> H[(NetworkX graph, pickled to data/)]
+    subgraph API["API instance(s), stateless"]
+        I["POST /ingest"] -->|store file, create job| Q[[Job queue]]
+        J["GET /jobs/{id}"]
+        QA["POST /query, /query/stream"]
     end
 
-    subgraph Query
-        Q[Question] --> J[Dense search]
-        Q --> K[BM25 search]
-        J & K --> M[Reciprocal Rank Fusion]
-        M --> N[Cross-encoder rerank]
-        N --> L[+ knowledge-graph facts]
-        L --> O[Gemini generation with citations]
-        O --> P{Grounded?}
-        P -- no, retry up to 2x --> R[Gemini query rewrite] --> J & K
-        P -- yes --> S[Answer + sources]
-    end
+    Q --> W[Worker: extract, chunk, embed]
+    W --> V[(Vector store<br/>Chroma or Pinecone)]
+    W --> S[(Shared blob store<br/>BM25 corpus, graph, uploads)]
+    W --> G[Gemini: triples, image text]
+    W --> K[(Shared KV<br/>jobs, document registry)]
+
+    QA --> R{Agentic loop}
+    R --> D[Dense search] --> V
+    R --> B[BM25 search] --> S
+    D & B --> F[RRF fusion] --> X[Cross-encoder rerank] --> KG[+ graph facts] --> L[Gemini answer with citations]
+    L -->|ungrounded: rewrite query, up to 2x| R
+    QA <--> M[(Sessions in shared KV)]
 ```
+
+| Concern | Local (Docker Compose) | AWS (Phase 4) |
+|---|---|---|
+| Dense vectors | ChromaDB server | Pinecone serverless |
+| BM25 corpus, knowledge graph, uploads | Files under `DATA_DIR` | S3 |
+| Jobs, document registry, sessions, rate-limit counters | JSON files under `DATA_DIR` | DynamoDB (one table, TTL) |
+| Job queue | Background thread in the API process | SQS + worker Lambda |
+
+## Stateless design
+
+No API instance keeps anything that another instance needs. A second instance, or a cold Lambda, gives the same answers as the first. `tests/test_distributed.py` checks this on both backends: the local one, and S3 + DynamoDB + SQS emulated with moto.
+
+- **BM25 and the knowledge graph** are JSON documents in the blob store, not pickles. Unpickling shared data could execute arbitrary code. Each instance caches its BM25 index or graph and rebuilds it only when the stored version (S3 ETag) changes. It checks the version at most every `STATE_REFRESH_S` seconds (default 2), which bounds how stale an instance can be.
+- **Concurrent writers** (two ingest jobs at once) use optimistic concurrency. Each writer reads the document and its version, applies its change, and writes with S3 `If-Match` (locally, `flock` with a version check). If another writer got there first, it retries, so no updates are lost. Trade-off: every ingest rewrites the whole corpus file. That's fine for thousands of chunks, but a large corpus would need a search engine with native sparse indexing.
+- **Idempotency.** The SHA-256 of the uploaded bytes is the idempotency key, and chunk IDs are derived from it. A redelivered queue message (SQS delivers at least once) overwrites the same chunks rather than duplicating them.
+- **Rate limits** use atomic DynamoDB counters on AWS, so they hold across instances. Locally they're per process.
+- **Known limits.** Two simultaneous requests in the same chat session can drop one turn, because session history uses read-modify-write. Local jobs that were still queued when the process stopped are re-queued at startup.
 
 ## Technology Stack
 
 | Component | Technology |
 |-----------|------------|
 | API | FastAPI + Uvicorn |
-| Vector store | ChromaDB (server in Docker Compose) |
+| Vector store | `VectorStore` interface: ChromaDB locally, Pinecone serverless on AWS |
+| Shared state | Local files or S3 + DynamoDB (`STATE_BACKEND`) |
+| Job queue | Background thread locally, SQS on AWS (`QUEUE_BACKEND`) |
 | Embeddings | SentenceTransformers `BAAI/bge-base-en-v1.5` |
 | Sparse index | `rank-bm25` (BM25Okapi) |
 | Reranker | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
@@ -99,13 +116,14 @@ Open `http://localhost:8080/ui`. The first request downloads the embedding and r
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `POST` | `/ingest` 🔑 | Upload a document (`multipart/form-data`, field `file`) |
+| `POST` | `/ingest` 🔑 | Upload a document (`multipart/form-data`, field `file`). Returns `202` with `job_id` and `status_url`, or `200` with `duplicate: true` if these bytes are already queued or indexed |
+| `GET` | `/jobs/{job_id}` | Job status: `queued`, `processing`, `succeeded` (with chunk counts) or `failed` (with error) |
 | `POST` | `/session` | Create a conversation session |
 | `POST` | `/query` 🔑 | `{"query": str, "top_k": int, "session_id": str?}`: agentic answer + sources |
 | `POST` | `/query/stream` 🔑 | Same body, Server-Sent Events: `chunks`, `token`, `retry`, `error`, `done` |
 | `GET` | `/documents` | List ingested documents |
-| `DELETE` | `/documents/{filename}` 🔑 | Remove a document from the dense and sparse indexes |
-| `GET` | `/health` | Per-dependency status (ChromaDB, BM25, knowledge graph, LLM). Returns 503 if any check fails. `?deep=true` also contacts the LLM. |
+| `DELETE` | `/documents/{filename}` 🔑 | Remove a document from the vector store, BM25 corpus and knowledge graph |
+| `GET` | `/health` | Per-dependency status (vector store, state store, BM25, knowledge graph, LLM). Returns 503 if any check fails. `?deep=true` also contacts the LLM. |
 
 🔑 requires an `X-API-Key` header when `API_KEYS` is set. These routes are also rate-limited per key (or per IP when auth is off), and return `429` with a `Retry-After` header.
 
@@ -118,7 +136,7 @@ Open `http://localhost:8080/ui`. The first request downloads the embedding and r
 
 ## Tests
 
-The test suite runs offline. Gemini, ChromaDB, the embedder, the reranker and knowledge-graph extraction are replaced with in-memory fakes. Chunking, BM25, RRF, the agentic loop, session memory and the HTTP routes run for real.
+The test suite runs offline, with no API keys and no AWS account. Gemini, the vector store, the embedder and the reranker are replaced with in-memory fakes, and S3, DynamoDB and SQS are emulated with [moto](https://github.com/getmoto/moto). Chunking, BM25, RRF, the agentic loop, the job pipeline, shared storage and the HTTP routes run for real.
 
 ```bash
 pip install -r requirements-dev.txt --extra-index-url https://download.pytorch.org/whl/cpu
