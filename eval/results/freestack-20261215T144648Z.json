@@ -1,0 +1,429 @@
+{
+ "run_started_utc": "2026-12-15T14:46:48.532455+00:00",
+ "dataset": "eval/datasets/freestack.json",
+ "pdf": "RAG_Pipeline_FINAL_FreeStack.pdf",
+ "ingestion": {
+  "duplicate_upload": true,
+  "job_id": "b768ecb46f184e4b97da02c46780f9ce",
+  "status": "succeeded",
+  "chunks_indexed": 41,
+  "table_chunks": 16,
+  "visual_chunks": 0,
+  "error": null,
+  "duration_ms": 177514
+ },
+ "retrieval": {
+  "top_k": 5,
+  "gold_rule": "chunk contains >= 70% of the word tokens of a cited source line",
+  "items_total": 20,
+  "items_scored": 20,
+  "items_without_gold_in_index": [],
+  "hit@1": 0.75,
+  "hit@3": 0.9,
+  "hit@5": 0.95,
+  "mrr@5": 0.8375,
+  "retrieval_ms_median": 532.0
+ },
+ "answers": {
+  "items_answered": 4,
+  "items_failed": [
+   2,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   17,
+   18,
+   19,
+   20
+  ],
+  "mean_attempts": 1,
+  "answer_ms_median": 20687.5
+ },
+ "items": [
+  {
+   "id": 1,
+   "question": "What text splitter and chunk size/overlap does the design specify for ingestion?",
+   "expected_answer": "RecursiveCharacterTextSplitter with 512 tokens per chunk and 64 overlap.",
+   "ref": "L101",
+   "gold_in_index": true,
+   "retrieval_ms": 11120,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00008",
+    "0f5091db1ca039e3-00043",
+    "0f5091db1ca039e3-00036",
+    "0f5091db1ca039e3-00007",
+    "0f5091db1ca039e3-00018"
+   ],
+   "first_gold_rank": 1,
+   "answer": "Based on the provided documents, here are the text splitter and chunk size/overlap specifications for ingestion:\n\n| Parameter | Specification |\n| --- | --- |\n| **Text Splitter** | RecursiveCharacterTextSplitter [1], [2], [5] |\n| **Chunk Size** | 512 tokens [1], [2] |\n| **Chunk Overlap** | 64 tokens [1], [2], [3] |",
+   "attempts": 1,
+   "answer_ms": 35203,
+   "contexts": [
+    "[Document: RAG_Pipeline_FINAL_FreeStack.pdf | Page: 3 | Chunk: 9/41]\nComponent\nSpeci\ufb01cation\nChunking\nRecursiveCharacterTextSplitter - 512 tokens, 64 overlap\nChunk metadata\nsource \ufb01lename, chunk_index, page_number, char_o\ufb00set\nSupported formats PDF (pdfminer.six), TXT, HTML (BeautifulSoup4), DOCX (python-docx)\nEmbedding model BAAI/bge-base-en-v1.5 - 768-dim, normalized, runs on GTX 1650\nBatch size\n32 chunks per embed call\nBM25 persistence Rebuilt + pickled to /data/bm25_index.pkl after each ingest\nVRAM usage\n~900MB for BGE embedder on GTX 1650",
+    "[TABLE from RAG_Pipeline_FINAL_FreeStack.pdf, Page 3]\n| Component | Specification |\n| --- | --- |\n| Chunking | RecursiveCharacterTextSplitter - 512 tokens, 64 overlap |\n| Chunk metadata | source filename, chunk_index, page_number, char_offset |\n| Supported formats | PDF (pdfminer.six), TXT, HTML (BeautifulSoup4), DOCX (python-docx) |\n| Embedding model | BAAI/bge-base-en-v1.5 - 768-dim, normalized, runs on GTX 1650 |\n| Batch size | 32 chunks per embed call |\n| BM25 persistence | Rebuilt + pickled to /data/bm25_index.pkl after each ingest |\n| VRAM usage | ~900MB for BGE embedder on GTX 1650 |",
+    "[Document: RAG_Pipeline_FINAL_FreeStack.pdf | Chunk: 37/41]\nwithout generation\nChunk boundary breaks mid-\nsentence\nHigh\nLow\n64-token overlap + sentence-aware splitter\nminimizes this\nSECTION 5 - Appendix\n5.1 Environment Variables\nVariable\nRequired\nDefault\nDescription\nGEMINI_API_KEY\nYes (if\ngemini)\n-\nGet free at aistudio.google.com - no card\nneeded\nLLM_PROVIDER\nNo\ngemini\nOptions: gemini | ollama\nOLLAMA_HOST\nNo\nhttp://\nollama:11434\nOllama server URL inside Docker network\nOLLAMA_MODEL\nNo\nphi3:mini\nOllama model to use for generation\nCHROMA_HOST\nNo\nchromadb",
+    "[Document: RAG_Pipeline_FINAL_FreeStack.pdf | Chunk: 8/41]\nRRF Fusion \u2192 Cross-Encoder Reranker (CUDA) \u2192 Gemini 1.5 Flash API \u2192 Answer + Citations \u2192\nResponse\n2.2 Component Speci\ufb01cations\n2.2.1 Document Ingestion",
+    "[Document: RAG_Pipeline_FINAL_FreeStack.pdf | Page: 5 | Chunk: 19/41]\nChunking\nlangchain-text-splitters\n0.2\nFREE RecursiveCharacterTextSplitter\nAPI Framework\nFastAPI\n0.111\nFREE Async, auto OpenAPI, Pydantic v2\nASGI Server\nUvicorn\n0.30\nFREE Production-grade ASGI\nValidation\nPydantic\nv2\nFREE Request/response models + env con\ufb01g\nCUDA Runtime\nPyTorch + CUDA 11\n2.3\nFREE GPU acceleration for embed+rerank\nContainerization Docker Desktop +\nCompose\n26/2.27\nFREE WSL2 backend on Windows\nEval\nRAGAS\n0.1\nFREE Faithfulness, relevance, recall metrics\nTesting\npytest + httpx\n8.x"
+   ],
+   "answer_reused": true
+  },
+  {
+   "id": 2,
+   "question": "Which embedding model is used and what is its vector dimension?",
+   "expected_answer": "BAAI/bge-base-en-v1.5, which produces normalized 768-dimensional embeddings.",
+   "ref": "L104",
+   "gold_in_index": true,
+   "retrieval_ms": 467,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00016",
+    "0f5091db1ca039e3-00056",
+    "0f5091db1ca039e3-00040",
+    "0f5091db1ca039e3-00037",
+    "0f5091db1ca039e3-00008"
+   ],
+   "first_gold_rank": 1,
+   "answer_error": "LLMUnavailableError: Gemini unavailable: ServerError (503)"
+  },
+  {
+   "id": 3,
+   "question": "How many candidates do dense and sparse retrieval each return before fusion?",
+   "expected_answer": "Top-15 candidates each: ChromaDB cosine similarity for dense and BM25Okapi for sparse.",
+   "ref": "L113-114",
+   "gold_in_index": true,
+   "retrieval_ms": 572,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00044",
+    "0f5091db1ca039e3-00009",
+    "0f5091db1ca039e3-00039",
+    "0f5091db1ca039e3-00025",
+    "0f5091db1ca039e3-00056"
+   ],
+   "first_gold_rank": 1,
+   "answer": "| Retrieval Type | Candidate Count |\n| --- | --- |\n| Dense retrieval | Top-15 candidates [1], [2], [4] |\n| Sparse retrieval | Top-15 candidates [1], [2], [4] |",
+   "attempts": 1,
+   "answer_ms": 24032,
+   "contexts": [
+    "[TABLE from RAG_Pipeline_FINAL_FreeStack.pdf, Page 3]\n| Component | Specification |\n| --- | --- |\n| Dense retrieval | ChromaDB cosine similarity, top-15 candidates |\n| Sparse retrieval | BM25Okapi (rank-bm25), top-15 candidates |\n| Fusion | Reciprocal Rank Fusion (RRF) - k=60 |\n| Reranker | cross-encoder/ms-marco-MiniLM-L-6-v2 - runs on GTX 1650 |\n| VRAM usage | ~400MB for reranker |\n| Total VRAM (embed + rerank) | ~1.3GB of 4GB - 2.7GB free |\n| Final top-k | Default 5, configurable via TOP_K_DEFAULT env var |\n| Latency budget (local) | Dense \u2264300ms, Sparse \u226450ms, Rerank \u2264500ms |",
+    "[Document: RAG_Pipeline_FINAL_FreeStack.pdf | Chunk: 10/41]\nVRAM usage\n~900MB for BGE embedder on GTX 1650\n2.2.2 Hybrid Retrieval\nComponent\nSpeci\ufb01cation\nDense retrieval\nChromaDB cosine similarity, top-15 candidates\nSparse retrieval\nBM25Okapi (rank-bm25), top-15 candidates\nFusion\nReciprocal Rank Fusion (RRF) - k=60\nReranker\ncross-encoder/ms-marco-MiniLM-L-6-v2 - runs on GTX 1650\nVRAM usage\n~400MB for reranker\nTotal VRAM (embed + rerank) ~1.3GB of 4GB - 2.7GB free\nFinal top-k\nDefault 5, con\ufb01gurable via TOP_K_DEFAULT env var\nLatency budget (local)",
+    "[Document: RAG_Pipeline_FINAL_FreeStack.pdf | Chunk: 40/41]\n\"what is the refund policy?\"}'\n5.3 Glossary\nTerm\nDe\ufb01nition\nRAG\nRetrieval-Augmented Generation - grounding LLM output in retrieved documents\nRRF\nReciprocal Rank Fusion - score fusion formula: 1/(k+rank), k=60\nDense retrieval Semantic similarity via embedding vectors (cosine distance in ChromaDB)\nSparse retrieval Term-frequency matching via BM25 (Best Match 25 algorithm)\nReranker\nCross-encoder that scores (query, passage) pairs - higher precision than bi-encoder\nBGE",
+    "[Document: RAG_Pipeline_FINAL_FreeStack.pdf | Chunk: 26/41]\n\u2022 sparse.py - BM25Store.build() + search() + pickle persist/load.\n\u2022 POST /ingest - loader \u2192 chunker \u2192 embed \u2192 upsert \u2192 BM25 rebuild \u2192 response.\n\u2022 Unit tests: test_chunker.py, test_ingest.py.\nPhase 2 - Hybrid Retrieval (Days 5-7)\n\u2022 dense_search() and bm25_store.search() both return top-15 with scores.\n\u2022 RRF fusion in retrieval/_init_.py - dedup by text[:80], k=60.\n\u2022 reranker.py - CrossEncoder ms-marco-MiniLM-L-6-v2, device=cuda.\n\u2022 hybrid_search() entry: dense + sparse \u2192 RRF \u2192 rerank \u2192 top_k.",
+    "[TABLE from RAG_Pipeline_FINAL_FreeStack.pdf, Page 9]\n| Term | Definition |\n| --- | --- |\n| RAG | Retrieval-Augmented Generation - grounding LLM output in retrieved documents |\n| RRF | Reciprocal Rank Fusion - score fusion formula: 1/(k+rank), k=60 |\n| Dense retrieval | Semantic similarity via embedding vectors (cosine distance in ChromaDB) |\n| Sparse retrieval | Term-frequency matching via BM25 (Best Match 25 algorithm) |\n| Reranker | Cross-encoder that scores (query, passage) pairs - higher precision than bi-encoder |\n| BGE | BAAI General Embedding - open-source embedding model family from Beijing AI |\n| RAGAS | RAG Assessment framework - measures faithfulness, relevance, context recall |\n| Chunk | Fixed-size text segment with metadata - the atomic unit of retrieval |\n| WSL2 | Windows Subsystem for Linux 2 - required for Docker GPU passthrough on Windows |\n| CUDA | NVIDIA parallel compute platform - enables GPU acceleration for ML models |"
+   ]
+  },
+  {
+   "id": 4,
+   "question": "Which fusion method combines dense and sparse results, and what value of k does it use?",
+   "expected_answer": "Reciprocal Rank Fusion (RRF) with k=60.",
+   "ref": "L115",
+   "gold_in_index": true,
+   "retrieval_ms": 580,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00039",
+    "0f5091db1ca039e3-00044",
+    "0f5091db1ca039e3-00056",
+    "0f5091db1ca039e3-00009",
+    "0f5091db1ca039e3-00025"
+   ],
+   "first_gold_rank": 1,
+   "answer": "| Component / Parameter | Detail |\n| --- | --- |\n| **Fusion Method** | Reciprocal Rank Fusion (RRF) [1], [2], [3], [4], [5] |\n| **Value of k** | 60 [1], [2], [3], [4], [5] |",
+   "attempts": 1,
+   "answer_ms": 17121,
+   "contexts": [
+    "[Document: RAG_Pipeline_FINAL_FreeStack.pdf | Chunk: 40/41]\n\"what is the refund policy?\"}'\n5.3 Glossary\nTerm\nDe\ufb01nition\nRAG\nRetrieval-Augmented Generation - grounding LLM output in retrieved documents\nRRF\nReciprocal Rank Fusion - score fusion formula: 1/(k+rank), k=60\nDense retrieval Semantic similarity via embedding vectors (cosine distance in ChromaDB)\nSparse retrieval Term-frequency matching via BM25 (Best Match 25 algorithm)\nReranker\nCross-encoder that scores (query, passage) pairs - higher precision than bi-encoder\nBGE",
+    "[TABLE from RAG_Pipeline_FINAL_FreeStack.pdf, Page 3]\n| Component | Specification |\n| --- | --- |\n| Dense retrieval | ChromaDB cosine similarity, top-15 candidates |\n| Sparse retrieval | BM25Okapi (rank-bm25), top-15 candidates |\n| Fusion | Reciprocal Rank Fusion (RRF) - k=60 |\n| Reranker | cross-encoder/ms-marco-MiniLM-L-6-v2 - runs on GTX 1650 |\n| VRAM usage | ~400MB for reranker |\n| Total VRAM (embed + rerank) | ~1.3GB of 4GB - 2.7GB free |\n| Final top-k | Default 5, configurable via TOP_K_DEFAULT env var |\n| Latency budget (local) | Dense \u2264300ms, Sparse \u226450ms, Rerank \u2264500ms |",
+    "[TABLE from RAG_Pipeline_FINAL_FreeStack.pdf, Page 9]\n| Term | Definition |\n| --- | --- |\n| RAG | Retrieval-Augmented Generation - grounding LLM output in retrieved documents |\n| RRF | Reciprocal Rank Fusion - score fusion formula: 1/(k+rank), k=60 |\n| Dense retrieval | Semantic similarity via embedding vectors (cosine distance in ChromaDB) |\n| Sparse retrieval | Term-frequency matching via BM25 (Best Match 25 algorithm) |\n| Reranker | Cross-encoder that scores (query, passage) pairs - higher precision than bi-encoder |\n| BGE | BAAI General Embedding - open-source embedding model family from Beijing AI |\n| RAGAS | RAG Assessment framework - measures faithfulness, relevance, context recall |\n| Chunk | Fixed-size text segment with metadata - the atomic unit of retrieval |\n| WSL2 | Windows Subsystem for Linux 2 - required for Docker GPU passthrough on Windows |\n| CUDA | NVIDIA parallel compute platform - enables GPU acceleration for ML models |",
+    "[Document: RAG_Pipeline_FINAL_FreeStack.pdf | Chunk: 10/41]\nVRAM usage\n~900MB for BGE embedder on GTX 1650\n2.2.2 Hybrid Retrieval\nComponent\nSpeci\ufb01cation\nDense retrieval\nChromaDB cosine similarity, top-15 candidates\nSparse retrieval\nBM25Okapi (rank-bm25), top-15 candidates\nFusion\nReciprocal Rank Fusion (RRF) - k=60\nReranker\ncross-encoder/ms-marco-MiniLM-L-6-v2 - runs on GTX 1650\nVRAM usage\n~400MB for reranker\nTotal VRAM (embed + rerank) ~1.3GB of 4GB - 2.7GB free\nFinal top-k\nDefault 5, con\ufb01gurable via TOP_K_DEFAULT env var\nLatency budget (local)",
+    "[Document: RAG_Pipeline_FINAL_FreeStack.pdf | Chunk: 26/41]\n\u2022 sparse.py - BM25Store.build() + search() + pickle persist/load.\n\u2022 POST /ingest - loader \u2192 chunker \u2192 embed \u2192 upsert \u2192 BM25 rebuild \u2192 response.\n\u2022 Unit tests: test_chunker.py, test_ingest.py.\nPhase 2 - Hybrid Retrieval (Days 5-7)\n\u2022 dense_search() and bm25_store.search() both return top-15 with scores.\n\u2022 RRF fusion in retrieval/_init_.py - dedup by text[:80], k=60.\n\u2022 reranker.py - CrossEncoder ms-marco-MiniLM-L-6-v2, device=cuda.\n\u2022 hybrid_search() entry: dense + sparse \u2192 RRF \u2192 rerank \u2192 top_k."
+   ]
+  },
+  {
+   "id": 5,
+   "question": "Which cross-encoder model is used for reranking?",
+   "expected_answer": "cross-encoder/ms-marco-MiniLM-L-6-v2.",
+   "ref": "L116",
+   "gold_in_index": true,
+   "retrieval_ms": 537,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00007",
+    "0f5091db1ca039e3-00016",
+    "0f5091db1ca039e3-00044",
+    "0f5091db1ca039e3-00009",
+    "0f5091db1ca039e3-00056"
+   ],
+   "first_gold_rank": 2,
+   "answer": "| Component | Model | Details |\n| --- | --- | --- |\n| Reranker | `cross-encoder/ms-marco-MiniLM-L-6-v2` [3][4] (also listed as `ms-marco-MiniLM-L-6-v2` [2]) | Free Cross-encoder model that runs fast on a GTX 1650 [2][3][4] |",
+   "attempts": 1,
+   "answer_ms": 17343,
+   "contexts": [
+    "[Document: RAG_Pipeline_FINAL_FreeStack.pdf | Chunk: 8/41]\nRRF Fusion \u2192 Cross-Encoder Reranker (CUDA) \u2192 Gemini 1.5 Flash API \u2192 Answer + Citations \u2192\nResponse\n2.2 Component Speci\ufb01cations\n2.2.1 Document Ingestion",
+    "[Document: RAG_Pipeline_FINAL_FreeStack.pdf | Chunk: 17/41]\nneeded\nLLM Fallback\nOllama + Phi-3 mini\n3.x / 3.8B FREE O\ufb04ine fallback, \ufb01ts in 2.3GB VRAM\nEmbeddings\nBAAI/bge-base-en-v1.5\n-\nFREE Best open embedding at 768-dim, CUDA\nReranker\nms-marco-MiniLM-L-6-v2\n-\nFREE Cross-encoder, fast on GTX 1650\nVector Store\nChromaDB\n0.5\nFREE Zero-con\ufb01g local + HTTP server mode\nSparse\nRetrieval\nrank-bm25\n0.2\nFREE Pure Python BM25Okapi, no infra\nML Runtime\nsentence-transformers\n3.0\nFREE Handles both embed + rerank models\nPDF Parsing\npdfminer.six",
+    "[TABLE from RAG_Pipeline_FINAL_FreeStack.pdf, Page 3]\n| Component | Specification |\n| --- | --- |\n| Dense retrieval | ChromaDB cosine similarity, top-15 candidates |\n| Sparse retrieval | BM25Okapi (rank-bm25), top-15 candidates |\n| Fusion | Reciprocal Rank Fusion (RRF) - k=60 |\n| Reranker | cross-encoder/ms-marco-MiniLM-L-6-v2 - runs on GTX 1650 |\n| VRAM usage | ~400MB for reranker |\n| Total VRAM (embed + rerank) | ~1.3GB of 4GB - 2.7GB free |\n| Final top-k | Default 5, configurable via TOP_K_DEFAULT env var |\n| Latency budget (local) | Dense \u2264300ms, Sparse \u226450ms, Rerank \u2264500ms |",
+    "[Document: RAG_Pipeline_FINAL_FreeStack.pdf | Chunk: 10/41]\nVRAM usage\n~900MB for BGE embedder on GTX 1650\n2.2.2 Hybrid Retrieval\nComponent\nSpeci\ufb01cation\nDense retrieval\nChromaDB cosine similarity, top-15 candidates\nSparse retrieval\nBM25Okapi (rank-bm25), top-15 candidates\nFusion\nReciprocal Rank Fusion (RRF) - k=60\nReranker\ncross-encoder/ms-marco-MiniLM-L-6-v2 - runs on GTX 1650\nVRAM usage\n~400MB for reranker\nTotal VRAM (embed + rerank) ~1.3GB of 4GB - 2.7GB free\nFinal top-k\nDefault 5, con\ufb01gurable via TOP_K_DEFAULT env var\nLatency budget (local)",
+    "[TABLE from RAG_Pipeline_FINAL_FreeStack.pdf, Page 9]\n| Term | Definition |\n| --- | --- |\n| RAG | Retrieval-Augmented Generation - grounding LLM output in retrieved documents |\n| RRF | Reciprocal Rank Fusion - score fusion formula: 1/(k+rank), k=60 |\n| Dense retrieval | Semantic similarity via embedding vectors (cosine distance in ChromaDB) |\n| Sparse retrieval | Term-frequency matching via BM25 (Best Match 25 algorithm) |\n| Reranker | Cross-encoder that scores (query, passage) pairs - higher precision than bi-encoder |\n| BGE | BAAI General Embedding - open-source embedding model family from Beijing AI |\n| RAGAS | RAG Assessment framework - measures faithfulness, relevance, context recall |\n| Chunk | Fixed-size text segment with metadata - the atomic unit of retrieval |\n| WSL2 | Windows Subsystem for Linux 2 - required for Docker GPU passthrough on Windows |\n| CUDA | NVIDIA parallel compute platform - enables GPU acceleration for ML models |"
+   ]
+  },
+  {
+   "id": 6,
+   "question": "What are the Gemini free-tier quotas listed in the generation spec?",
+   "expected_answer": "15 requests per minute, 1,500 requests per day and 1M tokens per minute.",
+   "ref": "L127",
+   "gold_in_index": true,
+   "retrieval_ms": 559,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00010",
+    "0f5091db1ca039e3-00045",
+    "0f5091db1ca039e3-00054",
+    "0f5091db1ca039e3-00019",
+    "0f5091db1ca039e3-00034"
+   ],
+   "first_gold_rank": 1,
+   "answer_error": "LLMUnavailableError: Gemini unavailable: ServerError (503)"
+  },
+  {
+   "id": 7,
+   "question": "What should the system reply when an answer cannot be grounded in the documents?",
+   "expected_answer": "It returns \"Not found in documents\".",
+   "ref": "L132",
+   "gold_in_index": true,
+   "retrieval_ms": 609,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00001",
+    "0f5091db1ca039e3-00003",
+    "0f5091db1ca039e3-00032",
+    "0f5091db1ca039e3-00028",
+    "0f5091db1ca039e3-00004"
+   ],
+   "first_gold_rank": null,
+   "answer_error": "LLMRateLimitError: Gemini rate limit exceeded"
+  },
+  {
+   "id": 8,
+   "question": "What citation format do generated answers use?",
+   "expected_answer": "Inline [N] markers that reference the index of the numbered context block.",
+   "ref": "L131",
+   "gold_in_index": true,
+   "retrieval_ms": 548,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00027",
+    "0f5091db1ca039e3-00003",
+    "0f5091db1ca039e3-00026",
+    "0f5091db1ca039e3-00045",
+    "0f5091db1ca039e3-00032"
+   ],
+   "first_gold_rank": 4,
+   "answer_error": "LLMRateLimitError: Gemini rate limit exceeded"
+  },
+  {
+   "id": 9,
+   "question": "What is the fallback LLM and how do you switch to it?",
+   "expected_answer": "Ollama running Phi-3 mini, selected by setting the LLM_PROVIDER environment variable to ollama.",
+   "ref": "L133, L221",
+   "gold_in_index": true,
+   "retrieval_ms": 509,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00028",
+    "0f5091db1ca039e3-00011",
+    "0f5091db1ca039e3-00016",
+    "0f5091db1ca039e3-00045",
+    "0f5091db1ca039e3-00048"
+   ],
+   "first_gold_rank": 2,
+   "answer_error": "LLMRateLimitError: Gemini rate limit exceeded"
+  },
+  {
+   "id": 10,
+   "question": "What is the target p95 query latency?",
+   "expected_answer": "Under 5 seconds on local hardware (Ryzen 5 + GTX 1650).",
+   "ref": "L81, L173",
+   "gold_in_index": true,
+   "retrieval_ms": 382,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00042",
+    "0f5091db1ca039e3-00004",
+    "0f5091db1ca039e3-00005",
+    "0f5091db1ca039e3-00014",
+    "0f5091db1ca039e3-00047"
+   ],
+   "first_gold_rank": 1,
+   "answer_error": "LLMRateLimitError: Gemini rate limit exceeded"
+  },
+  {
+   "id": 11,
+   "question": "What hardware is the pipeline designed to run on?",
+   "expected_answer": "A Ryzen 5 laptop with 16GB RAM, a GTX 1650 GPU, running Windows 11.",
+   "ref": "L11",
+   "gold_in_index": true,
+   "retrieval_ms": 469,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00011",
+    "0f5091db1ca039e3-00000",
+    "0f5091db1ca039e3-00001",
+    "0f5091db1ca039e3-00046",
+    "0f5091db1ca039e3-00047"
+   ],
+   "first_gold_rank": 2,
+   "answer_error": "LLMRateLimitError: Gemini rate limit exceeded"
+  },
+  {
+   "id": 12,
+   "question": "How much GPU memory do the embedder and reranker use together?",
+   "expected_answer": "About 1.3GB of the 4GB VRAM (about 900MB for BGE and 400MB for the reranker), leaving about 2.7GB free.",
+   "ref": "L118, L146",
+   "gold_in_index": true,
+   "retrieval_ms": 527,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00046",
+    "0f5091db1ca039e3-00011",
+    "0f5091db1ca039e3-00035",
+    "0f5091db1ca039e3-00001",
+    "0f5091db1ca039e3-00009"
+   ],
+   "first_gold_rank": 1,
+   "answer_error": "LLMRateLimitError: Gemini rate limit exceeded"
+  },
+  {
+   "id": 13,
+   "question": "Where and when is the BM25 index persisted?",
+   "expected_answer": "It is rebuilt and pickled to /data/bm25_index.pkl after each ingest, and auto-loaded on startup.",
+   "ref": "L106, L329",
+   "gold_in_index": true,
+   "retrieval_ms": 622,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00029",
+    "0f5091db1ca039e3-00035",
+    "0f5091db1ca039e3-00011",
+    "0f5091db1ca039e3-00054",
+    "0f5091db1ca039e3-00046"
+   ],
+   "first_gold_rank": 1,
+   "answer_error": "LLMRateLimitError: Gemini rate limit exceeded"
+  },
+  {
+   "id": 14,
+   "question": "What are the non-goals for v1?",
+   "expected_answer": "Real-time document sync or webhook ingestion, multi-user auth or access control, a frontend UI, and an offline LLM.",
+   "ref": "L57-63",
+   "gold_in_index": true,
+   "retrieval_ms": 521,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00004",
+    "0f5091db1ca039e3-00003",
+    "0f5091db1ca039e3-00019",
+    "0f5091db1ca039e3-00050",
+    "0f5091db1ca039e3-00043"
+   ],
+   "first_gold_rank": 1,
+   "answer_error": "LLMRateLimitError: Gemini rate limit exceeded"
+  },
+  {
+   "id": 15,
+   "question": "What RAGAS score targets does the evaluation phase set?",
+   "expected_answer": "Faithfulness of at least 0.80 and answer relevancy of at least 0.75.",
+   "ref": "L339",
+   "gold_in_index": true,
+   "retrieval_ms": 322,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00030",
+    "0f5091db1ca039e3-00021",
+    "0f5091db1ca039e3-00042",
+    "0f5091db1ca039e3-00053",
+    "0f5091db1ca039e3-00033"
+   ],
+   "first_gold_rank": 1,
+   "answer_error": "LLMRateLimitError: Gemini rate limit exceeded"
+  },
+  {
+   "id": 16,
+   "question": "Which hyperparameter grid does the evaluation phase search over?",
+   "expected_answer": "chunk_size in {256, 512, 1024} crossed with top_k in {3, 5, 10}.",
+   "ref": "L337",
+   "gold_in_index": true,
+   "retrieval_ms": 656,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00030",
+    "0f5091db1ca039e3-00021",
+    "0f5091db1ca039e3-00026",
+    "0f5091db1ca039e3-00025",
+    "0f5091db1ca039e3-00031"
+   ],
+   "first_gold_rank": 1,
+   "answer_error": "LLMRateLimitError: Gemini rate limit exceeded"
+  },
+  {
+   "id": 17,
+   "question": "How should a 429 rate-limit error from Gemini be handled?",
+   "expected_answer": "Wait 4 seconds and retry, up to 3 times.",
+   "ref": "L299",
+   "gold_in_index": true,
+   "retrieval_ms": 454,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00027",
+    "0f5091db1ca039e3-00054",
+    "0f5091db1ca039e3-00034",
+    "0f5091db1ca039e3-00014",
+    "0f5091db1ca039e3-00029"
+   ],
+   "first_gold_rank": 1,
+   "answer_error": "LLMRateLimitError: Gemini rate limit exceeded"
+  },
+  {
+   "id": 18,
+   "question": "What are the local latency budgets for dense search, sparse search and reranking?",
+   "expected_answer": "Dense at most 300ms, sparse at most 50ms and rerank at most 500ms.",
+   "ref": "L120",
+   "gold_in_index": true,
+   "retrieval_ms": 569,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00010",
+    "0f5091db1ca039e3-00009",
+    "0f5091db1ca039e3-00044",
+    "0f5091db1ca039e3-00026",
+    "0f5091db1ca039e3-00047"
+   ],
+   "first_gold_rank": 1,
+   "answer_error": "LLMRateLimitError: Gemini rate limit exceeded"
+  },
+  {
+   "id": 19,
+   "question": "What is the citation accuracy target and how is it measured?",
+   "expected_answer": "At least 85%, measured by human evaluation on 50 test queries.",
+   "ref": "L82",
+   "gold_in_index": true,
+   "retrieval_ms": 461,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00042",
+    "0f5091db1ca039e3-00005",
+    "0f5091db1ca039e3-00030",
+    "0f5091db1ca039e3-00027",
+    "0f5091db1ca039e3-00056"
+   ],
+   "first_gold_rank": 1,
+   "answer_error": "LLMRateLimitError: Gemini rate limit exceeded"
+  },
+  {
+   "id": 20,
+   "question": "What should you do if the GTX 1650 runs out of VRAM during embedding and reranking?",
+   "expected_answer": "Drop the embedding batch size from 32 to 16.",
+   "ref": "L381, L400",
+   "gold_in_index": true,
+   "retrieval_ms": 457,
+   "retrieved_ids": [
+    "0f5091db1ca039e3-00035",
+    "0f5091db1ca039e3-00034",
+    "0f5091db1ca039e3-00054",
+    "0f5091db1ca039e3-00009",
+    "0f5091db1ca039e3-00016"
+   ],
+   "first_gold_rank": 1,
+   "answer_error": "LLMRateLimitError: Gemini rate limit exceeded"
+  }
+ ]
+}

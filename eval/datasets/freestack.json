@@ -1,0 +1,26 @@
+{
+  "corpus": ["RAG_Pipeline_FINAL_FreeStack.md"],
+  "note": "Hand-written from the corpus document. 'ref' is the line in RAG_Pipeline_FINAL_FreeStack.md that supports the expected answer.",
+  "items": [
+    {"id": 1, "question": "What text splitter and chunk size/overlap does the design specify for ingestion?", "expected_answer": "RecursiveCharacterTextSplitter with 512 tokens per chunk and 64 overlap.", "ref": "L101"},
+    {"id": 2, "question": "Which embedding model is used and what is its vector dimension?", "expected_answer": "BAAI/bge-base-en-v1.5, which produces normalized 768-dimensional embeddings.", "ref": "L104"},
+    {"id": 3, "question": "How many candidates do dense and sparse retrieval each return before fusion?", "expected_answer": "Top-15 candidates each: ChromaDB cosine similarity for dense and BM25Okapi for sparse.", "ref": "L113-114"},
+    {"id": 4, "question": "Which fusion method combines dense and sparse results, and what value of k does it use?", "expected_answer": "Reciprocal Rank Fusion (RRF) with k=60.", "ref": "L115"},
+    {"id": 5, "question": "Which cross-encoder model is used for reranking?", "expected_answer": "cross-encoder/ms-marco-MiniLM-L-6-v2.", "ref": "L116"},
+    {"id": 6, "question": "What are the Gemini free-tier quotas listed in the generation spec?", "expected_answer": "15 requests per minute, 1,500 requests per day and 1M tokens per minute.", "ref": "L127"},
+    {"id": 7, "question": "What should the system reply when an answer cannot be grounded in the documents?", "expected_answer": "It returns \"Not found in documents\".", "ref": "L132"},
+    {"id": 8, "question": "What citation format do generated answers use?", "expected_answer": "Inline [N] markers that reference the index of the numbered context block.", "ref": "L131"},
+    {"id": 9, "question": "What is the fallback LLM and how do you switch to it?", "expected_answer": "Ollama running Phi-3 mini, selected by setting the LLM_PROVIDER environment variable to ollama.", "ref": "L133, L221"},
+    {"id": 10, "question": "What is the target p95 query latency?", "expected_answer": "Under 5 seconds on local hardware (Ryzen 5 + GTX 1650).", "ref": "L81, L173"},
+    {"id": 11, "question": "What hardware is the pipeline designed to run on?", "expected_answer": "A Ryzen 5 laptop with 16GB RAM, a GTX 1650 GPU, running Windows 11.", "ref": "L11"},
+    {"id": 12, "question": "How much GPU memory do the embedder and reranker use together?", "expected_answer": "About 1.3GB of the 4GB VRAM (about 900MB for BGE and 400MB for the reranker), leaving about 2.7GB free.", "ref": "L118, L146"},
+    {"id": 13, "question": "Where and when is the BM25 index persisted?", "expected_answer": "It is rebuilt and pickled to /data/bm25_index.pkl after each ingest, and auto-loaded on startup.", "ref": "L106, L329"},
+    {"id": 14, "question": "What are the non-goals for v1?", "expected_answer": "Real-time document sync or webhook ingestion, multi-user auth or access control, a frontend UI, and an offline LLM.", "ref": "L57-63"},
+    {"id": 15, "question": "What RAGAS score targets does the evaluation phase set?", "expected_answer": "Faithfulness of at least 0.80 and answer relevancy of at least 0.75.", "ref": "L339"},
+    {"id": 16, "question": "Which hyperparameter grid does the evaluation phase search over?", "expected_answer": "chunk_size in {256, 512, 1024} crossed with top_k in {3, 5, 10}.", "ref": "L337"},
+    {"id": 17, "question": "How should a 429 rate-limit error from Gemini be handled?", "expected_answer": "Wait 4 seconds and retry, up to 3 times.", "ref": "L299"},
+    {"id": 18, "question": "What are the local latency budgets for dense search, sparse search and reranking?", "expected_answer": "Dense at most 300ms, sparse at most 50ms and rerank at most 500ms.", "ref": "L120"},
+    {"id": 19, "question": "What is the citation accuracy target and how is it measured?", "expected_answer": "At least 85%, measured by human evaluation on 50 test queries.", "ref": "L82"},
+    {"id": 20, "question": "What should you do if the GTX 1650 runs out of VRAM during embedding and reranking?", "expected_answer": "Drop the embedding batch size from 32 to 16.", "ref": "L381, L400"}
+  ]
+}
