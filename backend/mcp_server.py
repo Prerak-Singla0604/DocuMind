@@ -15,6 +15,7 @@ Nothing here writes or deletes data. Run it from anywhere with:
 
 stdout is reserved for the MCP protocol, so all logging goes to stderr.
 """
+import math
 import os
 import sys
 from pathlib import Path
@@ -85,14 +86,50 @@ def _log_failure(tool_name: str, exc: Exception) -> None:
     print(f"[hybrid-rag-mcp] {tool_name} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
 
 
+_HINTS = {
+    "ask_documents": (
+        "Check that the LLM is configured (GEMINI_API_KEY is valid, or LLM_PROVIDER=ollama "
+        "with Ollama running), that ChromaDB is running (CHROMA_HOST / CHROMA_PORT) and "
+        "that documents were ingested. The server log on stderr has the details."
+    ),
+}
+_DEFAULT_HINT = (
+    "Check that ChromaDB is running (CHROMA_HOST / CHROMA_PORT), that documents were "
+    "ingested, and that the server log on stderr has the details."
+)
+
+
+def _root_cause(exc: BaseException) -> BaseException:
+    """tenacity's RetryError hides the real failure (e.g. a 401 from Gemini) in
+    `last_attempt`; report that one so the client sees what actually went wrong."""
+    last_attempt = getattr(exc, "last_attempt", None)
+    if last_attempt is not None:
+        try:
+            inner = last_attempt.exception()
+        except Exception:
+            inner = None
+        if inner is not None:
+            return inner
+    return exc
+
+
 def _unavailable(tool_name: str, exc: Exception) -> ToolError:
     """A short error for the client. The full detail goes to stderr only."""
     _log_failure(tool_name, exc)
-    return ToolError(
-        f"{tool_name} failed ({type(exc).__name__}). Check that ChromaDB is running "
-        "(CHROMA_HOST / CHROMA_PORT), that documents were ingested, and that the "
-        "server log on stderr has the details."
-    )
+    cause = _root_cause(exc)
+    return ToolError(f"{tool_name} failed ({type(cause).__name__}). {_HINTS.get(tool_name, _DEFAULT_HINT)}")
+
+
+def _finite_or_none(value: Any):
+    """JSON has no NaN/Infinity: a non-finite score would make strict clients
+    reject the whole result, so it is reported as null instead."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _format_chunk(rank: int, chunk: Dict[str, Any]) -> Dict[str, Any]:
@@ -103,7 +140,7 @@ def _format_chunk(rank: int, chunk: Dict[str, Any]) -> Dict[str, Any]:
         "rank": rank,
         "source": metadata.get("source", "unknown"),
         "chunk_type": metadata.get("chunk_type", "text"),
-        "score": chunk.get("rerank_score"),
+        "score": _finite_or_none(chunk.get("rerank_score")),
         "text": text[:MAX_TEXT_CHARS],
         "truncated": truncated,
     }

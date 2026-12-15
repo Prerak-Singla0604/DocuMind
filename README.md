@@ -126,11 +126,18 @@ Ingestion and deletion are deliberately not exposed, because the API has no auth
 **Setup** (run from the repo root, with the stack from *Getting Started* running and some documents ingested):
 
 ```bash
-pip install mcp          # developed and tested with mcp 2.3.0 (the 1.x FastMCP import fallback is untested)
-python -m backend.mcp_server
+python3.12 -m venv .venv            # Python 3.11 or 3.12: chromadb 0.5.0 needs numpy 1.x, which has no 3.13 wheels
+.venv/bin/pip install mcp           # developed and tested with mcp 2.3.0 (the 1.x FastMCP import fallback is untested)
+.venv/bin/pip install "chromadb==0.5.0"   # must match the chromadb/chroma:0.5.0 server in docker-compose.yml
+# ...plus the API's other dependencies (listed below)
+.venv/bin/python -m backend.mcp_server
 ```
 
-The server uses stdio, so it normally is not started by hand. Point your MCP client at it. The server runs outside Docker, so set `CHROMA_HOST` to `localhost` (the compose file publishes ChromaDB on port 8000) and `EMBED_DEVICE` to `cpu` unless you have a GPU. It needs the same Python dependencies as the API, and it reads `data/bm25_index.pkl` and `data/knowledge_graph.pkl` from the repo, so the ingested index must be in `./data`.
+The ChromaDB client and server versions must match. `chromadb-client` 0.5.10 and later can't talk to the 0.5.0 server: list, search and ask fail with `ValueError: {"detail":"Not Found"}` or a configuration error.
+
+The server uses stdio, so it normally is not started by hand. Point your MCP client at it. The server runs outside Docker, so set `CHROMA_HOST` to `localhost` (the compose file publishes ChromaDB on port 8000) and `EMBED_DEVICE` to `cpu` unless you have a GPU. It needs the same Python dependencies as the API: fastapi, pydantic-settings, structlog, tenacity, google-generativeai, ollama, sentence-transformers (with torch), rank-bm25, networkx, langchain-text-splitters, PyMuPDF, pdfplumber, python-docx, python-pptx, beautifulsoup4, pandas, openpyxl and tabulate. It also reads `data/bm25_index.pkl` and `data/knowledge_graph.pkl` from the repo, so the ingested index must be in `./data`.
+
+Use the **absolute path of the venv's Python** in client configs. Claude Desktop does not start servers from your shell, so a bare `python` won't find the venv (or may not exist at all on macOS). The server changes into the repo folder on start and reads `.env`, so if `GEMINI_API_KEY` is already in `.env` you can leave it out of the client config and keep one copy of the key.
 
 Claude Desktop (`claude_desktop_config.json`):
 
@@ -138,7 +145,7 @@ Claude Desktop (`claude_desktop_config.json`):
 {
   "mcpServers": {
     "hybrid-rag": {
-      "command": "python",
+      "command": "/absolute/path/to/HybridRAG-Engine/.venv/bin/python",
       "args": ["/absolute/path/to/HybridRAG-Engine/backend/mcp_server.py"],
       "env": {
         "CHROMA_HOST": "localhost",
@@ -155,8 +162,9 @@ Claude Code:
 
 ```bash
 claude mcp add hybrid-rag \
-  --env CHROMA_HOST=localhost --env EMBED_DEVICE=cpu --env GEMINI_API_KEY=your_api_key_here \
-  -- python /absolute/path/to/HybridRAG-Engine/backend/mcp_server.py
+  --env CHROMA_HOST=localhost --env CHROMA_PORT=8000 --env EMBED_DEVICE=cpu --env GEMINI_API_KEY=your_api_key_here \
+  -- /absolute/path/to/HybridRAG-Engine/.venv/bin/python /absolute/path/to/HybridRAG-Engine/backend/mcp_server.py
+claude mcp list   # should show: hybrid-rag ... ✔ Connected
 ```
 
 The first query is slower because the embedding and reranker models load on first use. Logs go to stderr, since stdout carries the MCP protocol.

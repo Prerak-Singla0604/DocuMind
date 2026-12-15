@@ -139,6 +139,77 @@ def test_backend_failure_gives_short_error_without_leaking_detail(call, capsys):
     assert captured.out == ""
 
 
+# ------------------------------------------- regressions found against the real stack
+
+@pytest.mark.parametrize("bad_score", [float("nan"), float("inf"), float("-inf"), "n/a", True])
+def test_non_finite_scores_become_null_so_json_stays_valid(monkeypatch, bad_score):
+    # Seen for real: the cross-encoder returned NaN on macOS arm64, and a NaN in
+    # the payload is not valid JSON, so strict clients reject the whole result.
+    fusion = sys.modules["backend.retrieval.fusion"]
+    chunk = dict(fake_backend.CHUNKS[0], rerank_score=bad_score)
+    monkeypatch.setattr(fusion, "hybrid_search", lambda q, k: {"chunks": [chunk], "latency_ms": 1})
+    out = mcp_server.search_documents("q")
+    assert out["results"][0]["score"] is None
+    json.dumps(out, allow_nan=False)  # raises if any NaN/Infinity slipped through
+
+
+def test_finite_scores_are_kept_as_floats():
+    assert mcp_server._finite_or_none(4.2) == 4.2
+    assert mcp_server._finite_or_none(3) == 3.0
+    assert mcp_server._finite_or_none(None) is None
+
+
+class _Unauthenticated(Exception):
+    pass
+
+
+class _FakeRetryError(Exception):
+    """Same shape as tenacity.RetryError: the real error is in last_attempt."""
+
+    def __init__(self, inner):
+        super().__init__("RetryError[<Future ...>]")
+        self.last_attempt = types.SimpleNamespace(exception=lambda: inner)
+
+
+def test_retry_wrapper_is_unwrapped_and_ask_hint_mentions_llm_key(monkeypatch, capsys):
+    # Seen for real: an invalid GEMINI_API_KEY surfaced as "RetryError" with a
+    # hint about ChromaDB only.
+    agent = sys.modules["backend.retrieval.agent"]
+
+    def failing(query, top_k=5):
+        raise _FakeRetryError(_Unauthenticated(f"401 API key not valid {fake_backend.SECRET}"))
+
+    monkeypatch.setattr(agent, "agentic_query", failing)
+    with pytest.raises(mcp_server.ToolError) as info:
+        mcp_server.ask_documents("q")
+    message = str(info.value)
+    assert "(_Unauthenticated)" in message
+    assert "RetryError" not in message
+    assert "GEMINI_API_KEY" in message
+    assert fake_backend.SECRET not in message
+    assert capsys.readouterr().out == ""
+
+
+def test_root_cause_with_real_tenacity_retry_error():
+    tenacity = pytest.importorskip("tenacity")
+
+    @tenacity.retry(stop=tenacity.stop_after_attempt(2), wait=tenacity.wait_none())
+    def always_fails():
+        raise _Unauthenticated("401")
+
+    with pytest.raises(tenacity.RetryError) as info:
+        always_fails()
+    assert isinstance(mcp_server._root_cause(info.value), _Unauthenticated)
+
+
+def test_search_hint_still_points_at_chromadb():
+    fake_backend.install(fail=True)
+    with pytest.raises(mcp_server.ToolError) as info:
+        mcp_server.search_documents("q")
+    assert "(ConnectionError)" in str(info.value)
+    assert "ChromaDB" in str(info.value)
+
+
 # ------------------------------------------------------------------ startup helpers
 
 def test_route_logs_to_stderr_configures_structlog(monkeypatch):
