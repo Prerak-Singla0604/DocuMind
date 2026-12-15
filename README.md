@@ -117,7 +117,7 @@ The engine can also run as a [Model Context Protocol](https://modelcontextprotoc
 
 | Tool | What it does |
 | --- | --- |
-| `search_documents(query, top_k=5)` | Dense + BM25 + graph retrieval, RRF fusion and cross-encoder reranking. Returns passages with source, page and score. No LLM call. |
+| `search_documents(query, top_k=5)` | Dense + BM25 + graph retrieval, RRF fusion and cross-encoder reranking. Returns passages with source, page and score, plus up to 3 knowledge-graph facts. No LLM call. |
 | `ask_documents(query, top_k=5)` | Cited answer from the agentic retry loop (needs `GEMINI_API_KEY`, or Ollama). |
 | `list_documents()` | Names of the indexed documents. |
 

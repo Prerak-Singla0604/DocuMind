@@ -123,7 +123,8 @@ def search_documents(query: str, top_k: int = 5) -> Dict[str, Any]:
 
     Args:
         query: What to look for, in plain language.
-        top_k: How many reranked passages to return (1-20).
+        top_k: How many reranked passages to return (1-20). Up to 3 knowledge-graph
+            facts (chunk_type "graph") may be added after them.
     """
     query = _clean_query(query)
     top_k = _clean_top_k(top_k)
