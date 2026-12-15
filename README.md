@@ -111,6 +111,62 @@ Open your browser and navigate to:
 - `POST /query` - Ask questions (`{"query": "string"}`)
 - `GET /health` - Check system status and component latency
 
+### 🔌 MCP Server
+
+The engine can also run as a [Model Context Protocol](https://modelcontextprotocol.io) server, so MCP clients such as Claude Desktop, Claude Code and Cursor can query the documents you already ingested. It wraps the existing `hybrid_search()` and `agentic_query()` functions and changes none of the pipeline code. The tools are read-only:
+
+| Tool | What it does |
+| --- | --- |
+| `search_documents(query, top_k=5)` | Dense + BM25 + graph retrieval, RRF fusion and cross-encoder reranking. Returns passages with source, page and score. No LLM call. |
+| `ask_documents(query, top_k=5)` | Cited answer from the agentic retry loop (needs `GEMINI_API_KEY`, or Ollama). |
+| `list_documents()` | Names of the indexed documents. |
+
+Ingestion and deletion are deliberately not exposed, because the API has no authentication.
+
+**Setup** (run from the repo root, with the stack from *Getting Started* running and some documents ingested):
+
+```bash
+pip install mcp          # developed and tested with mcp 2.3.0 (the 1.x FastMCP import fallback is untested)
+python -m backend.mcp_server
+```
+
+The server uses stdio, so it normally is not started by hand. Point your MCP client at it. The server runs outside Docker, so set `CHROMA_HOST` to `localhost` (the compose file publishes ChromaDB on port 8000) and `EMBED_DEVICE` to `cpu` unless you have a GPU. It needs the same Python dependencies as the API, and it reads `data/bm25_index.pkl` and `data/knowledge_graph.pkl` from the repo, so the ingested index must be in `./data`.
+
+Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "hybrid-rag": {
+      "command": "python",
+      "args": ["/absolute/path/to/HybridRAG-Engine/backend/mcp_server.py"],
+      "env": {
+        "CHROMA_HOST": "localhost",
+        "CHROMA_PORT": "8000",
+        "EMBED_DEVICE": "cpu",
+        "GEMINI_API_KEY": "your_api_key_here"
+      }
+    }
+  }
+}
+```
+
+Claude Code:
+
+```bash
+claude mcp add hybrid-rag \
+  --env CHROMA_HOST=localhost --env EMBED_DEVICE=cpu --env GEMINI_API_KEY=your_api_key_here \
+  -- python /absolute/path/to/HybridRAG-Engine/backend/mcp_server.py
+```
+
+The first query is slower because the embedding and reranker models load on first use. Logs go to stderr, since stdout carries the MCP protocol.
+
+Run the MCP tests (they use stand-ins for ChromaDB and the models, so they need only `mcp` and `pytest`):
+
+```bash
+python -m pytest tests/test_mcp_server.py
+```
+
 ## 🧪 Evaluation & Testing
 
 This project includes a dedicated evaluation suite using the `Ragas` framework to ensure high retrieval accuracy. 
