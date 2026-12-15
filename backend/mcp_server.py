@@ -1,4 +1,4 @@
-"""MCP server for HybridRAG-Engine (stdio).
+"""MCP server for DocuMind (stdio).
 
 Exposes the existing retrieval pipeline as read-only tools so that MCP clients
 (Claude Desktop, Claude Code, Cursor, ...) can query the documents that were
@@ -43,9 +43,9 @@ MAX_QUERY_CHARS = 2000
 MAX_TEXT_CHARS = 1500
 
 mcp = _Server(
-    "hybrid-rag-engine",
+    "documind",
     instructions=(
-        "Read-only access to documents indexed by HybridRAG-Engine. "
+        "Read-only access to documents indexed by DocuMind. "
         "Use search_documents to get raw reranked passages, ask_documents for a "
         "cited answer, and list_documents to see what is indexed."
     ),
@@ -83,7 +83,7 @@ def _clean_top_k(top_k: int) -> int:
 
 
 def _log_failure(tool_name: str, exc: Exception) -> None:
-    print(f"[hybrid-rag-mcp] {tool_name} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+    print(f"[documind] {tool_name} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
 
 
 _HINTS = {

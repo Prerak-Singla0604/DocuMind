@@ -25,7 +25,7 @@ import os
 import tempfile
 
 logger = structlog.get_logger()
-app = FastAPI(title="Zero Cost RAG Pipeline")
+app = FastAPI(title="DocuMind")
 
 @app.post("/ingest")
 def ingest_document(file: UploadFile = File(...)):

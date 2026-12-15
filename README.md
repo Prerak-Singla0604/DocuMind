@@ -1,6 +1,6 @@
 <div align="center">
-  <h1>🧠 Hybrid Search RAG Pipeline</h1>
-  <p><i>An enterprise-grade, fully zero-cost Retrieval-Augmented Generation (RAG) system built with FastAPI, ChromaDB, and Google Gemini.</i></p>
+  <h1>🧠 DocuMind</h1>
+  <p><i>Ask questions about your documents and get cited answers: hybrid search, reranking and a knowledge graph, usable from any MCP-compatible AI assistant. Zero-cost stack: FastAPI, ChromaDB and Google Gemini.</i></p>
 
   [![Python](https://img.shields.io/badge/Python-3.11-blue.svg)](https://python.org)
   [![FastAPI](https://img.shields.io/badge/FastAPI-0.111.0-009688.svg?logo=fastapi)](https://fastapi.tiangolo.com)
@@ -19,7 +19,7 @@ Best of all, this entire stack is designed to be **Zero-Cost**—leveraging powe
 ## 📸 Web Interface
 
 *(Place a screenshot of your beautiful dark-mode UI here! Save it as `ui-screenshot.png` in an `assets` folder)*
-![Hybrid Search Web UI](assets/ui-screenshot.png)
+![DocuMind Web UI](assets/ui-screenshot.png)
 
 ## ✨ Key Features
 
@@ -84,8 +84,8 @@ graph TD
 
 1. **Clone the repository**:
    ```bash
-   git clone https://github.com/yourusername/rag-pipeline-hybrid.git
-   cd rag-pipeline-hybrid
+   git clone https://github.com/Prerak-Singla0604/DocuMind.git
+   cd DocuMind
    ```
 
 2. **Configure Environment Variables**:
@@ -142,9 +142,9 @@ Claude Desktop (`claude_desktop_config.json`):
 ```json
 {
   "mcpServers": {
-    "hybrid-rag": {
-      "command": "/absolute/path/to/HybridRAG-Engine/.venv/bin/python",
-      "args": ["/absolute/path/to/HybridRAG-Engine/backend/mcp_server.py"],
+    "documind": {
+      "command": "/absolute/path/to/DocuMind/.venv/bin/python",
+      "args": ["/absolute/path/to/DocuMind/backend/mcp_server.py"],
       "env": {
         "CHROMA_HOST": "localhost",
         "CHROMA_PORT": "8000",
@@ -159,10 +159,10 @@ Claude Desktop (`claude_desktop_config.json`):
 Claude Code:
 
 ```bash
-claude mcp add hybrid-rag \
+claude mcp add documind \
   --env CHROMA_HOST=localhost --env CHROMA_PORT=8000 --env EMBED_DEVICE=cpu --env GEMINI_API_KEY=your_api_key_here \
-  -- /absolute/path/to/HybridRAG-Engine/.venv/bin/python /absolute/path/to/HybridRAG-Engine/backend/mcp_server.py
-claude mcp list   # should show: hybrid-rag ... ✔ Connected
+  -- /absolute/path/to/DocuMind/.venv/bin/python /absolute/path/to/DocuMind/backend/mcp_server.py
+claude mcp list   # should show: documind ... ✔ Connected
 ```
 
 The first query is slower because the embedding and reranker models load on first use. Logs go to stderr, since stdout carries the MCP protocol.
