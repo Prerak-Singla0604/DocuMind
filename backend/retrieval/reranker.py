@@ -16,6 +16,11 @@ class Reranker:
     def __init__(self):
         # Load the CrossEncoder model
         self.model = CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2', device=DEVICE)
+        # safetensors loads the weights as zero-copy views at a 2-byte-aligned
+        # offset; on Apple Silicon that yields NaN logits or a SIGBUS crash.
+        # Cloning gives each tensor its own properly aligned storage.
+        for p in self.model.model.parameters():
+            p.data = p.data.clone()
 
     def rerank(self, query: str, candidates: List[Dict[str, Any]], top_k: int) -> List[Dict[str, Any]]:
         if not candidates:
