@@ -40,7 +40,7 @@ On a 20-question benchmark, the correct passage is the top result for 75% of que
 - **Conversation memory**: a `session_id` on `/query` or `/query/stream` prepends recent user turns to the query. Sessions live in the shared store and expire after `SESSION_TTL_DAYS`.
 - **Asynchronous, idempotent ingestion**: `/ingest` stores the file, queues a job and returns `202` with a job ID. A worker does the indexing. Re-uploading the same bytes returns the existing job, and uploading a changed file under the same name replaces the old version.
 - **Streaming**: `/query/stream` runs the same agentic loop and session memory as `/query` and streams tokens over Server-Sent Events. If an attempt is judged ungrounded, a `retry` event tells the client to discard it while the rewritten query is tried.
-- **MCP server**: read-only `search_documents`, `ask_documents` and `list_documents` tools for Claude Desktop, Claude Code, Cursor and other MCP clients. See [MCP Server](#mcp-server).
+- **MCP server**: read-only `search_documents`, `ask_documents` and `list_documents` tools for any MCP client, such as Cursor or VS Code. See [MCP Server](#mcp-server).
 - **Formats**: PDF, DOCX, PPTX, CSV, XLSX, HTML, Markdown and plain text.
 
 ## Architecture
@@ -141,7 +141,7 @@ Open `http://localhost:8080/ui`. The first request downloads the embedding and r
 
 ## MCP Server
 
-DocuMind also runs as a [Model Context Protocol](https://modelcontextprotocol.io) server, so MCP clients such as Claude Desktop, Claude Code and Cursor can query documents you have already ingested. It wraps the same `hybrid_search()` and `agentic_query()` functions the API uses. The tools are read-only:
+DocuMind also runs as a [Model Context Protocol](https://modelcontextprotocol.io) server, so MCP clients such as Cursor or VS Code can query documents you have already ingested. It wraps the same `hybrid_search()` and `agentic_query()` functions the API uses. The tools are read-only:
 
 | Tool | What it does |
 | --- | --- |
@@ -161,9 +161,9 @@ python3.12 -m venv .venv            # Python 3.11 or 3.12 (numpy is pinned to 1.
 
 The server runs outside Docker, so set `CHROMA_HOST=localhost` (Compose publishes ChromaDB on port 8000). It reads the BM25 corpus, knowledge graph and document registry from `DATA_DIR` (default `./data`, the folder Compose mounts into the API container), so it sees what the API indexed. The ChromaDB client and server versions must match: both are 0.5.23 (`requirements.in` and `docker-compose.yml`).
 
-The server uses stdio, so you normally don't start it by hand: you point your MCP client at it. Use the **absolute path of the venv's Python**: Claude Desktop does not start servers from your shell, so a bare `python` won't find the venv. The server changes into the repo folder on start and reads `.env`, so if `GEMINI_API_KEY` is already in `.env` you can leave it out of the client config.
+The server uses stdio, so you normally don't start it by hand: you point your MCP client at it. Use the **absolute path of the venv's Python**: desktop clients do not start servers from your shell, so a bare `python` won't find the venv. The server changes into the repo folder on start and reads `.env`, so if `GEMINI_API_KEY` is already in `.env` you can leave it out of the client config.
 
-Claude Desktop (`claude_desktop_config.json`):
+Most clients take a JSON config like this one (for Cursor, `~/.cursor/mcp.json`):
 
 ```json
 {
@@ -179,15 +179,6 @@ Claude Desktop (`claude_desktop_config.json`):
     }
   }
 }
-```
-
-Claude Code:
-
-```bash
-claude mcp add documind \
-  --env CHROMA_HOST=localhost --env CHROMA_PORT=8000 --env GEMINI_API_KEY=your_api_key_here \
-  -- /absolute/path/to/DocuMind/.venv/bin/python /absolute/path/to/DocuMind/backend/mcp_server.py
-claude mcp list   # should show: documind ... ✔ Connected
 ```
 
 The first query is slower because the embedding and reranker models load on first use. Logs go to stderr, since stdout carries the MCP protocol. Backend errors are returned to the client as tool errors with secrets stripped, and the server keeps running.

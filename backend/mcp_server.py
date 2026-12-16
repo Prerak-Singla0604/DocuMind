@@ -1,7 +1,7 @@
 """MCP server for DocuMind (stdio).
 
 Exposes the existing retrieval pipeline as read-only tools so that MCP clients
-(Claude Desktop, Claude Code, Cursor, ...) can query the documents that were
+(Cursor, VS Code, ...) can query the documents that were
 already ingested through the web UI / FastAPI service.
 
 Tools:
