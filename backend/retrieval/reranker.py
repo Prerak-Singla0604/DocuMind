@@ -1,8 +1,7 @@
 import os
-from sentence_transformers import CrossEncoder
 from typing import List, Dict, Any
 
-DEVICE = os.getenv("EMBED_DEVICE", "cuda")
+DEVICE = os.getenv("EMBED_DEVICE", "cpu")
 
 class Reranker:
     _instance = None
@@ -14,6 +13,9 @@ class Reranker:
         return cls._instance
 
     def __init__(self):
+        # Imported lazily so the API (and tests) can start without torch installed.
+        from sentence_transformers import CrossEncoder
+
         # Load the CrossEncoder model
         self.model = CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2', device=DEVICE)
         # safetensors loads the weights as zero-copy views at a 2-byte-aligned

@@ -1,49 +1,37 @@
-from typing import List, Dict, Any, Tuple
-from backend.core.config import settings
-import re
-from ollama import Client
+from typing import Iterator, Optional, Tuple
 
-class OllamaGenerator:
+from backend.core.config import settings
+from backend.generation.generator import BaseGenerator, LLMUnavailableError
+
+
+class OllamaGenerator(BaseGenerator):
+    """Local fallback via Ollama (e.g. Phi-3 mini). Text only: no image input."""
+
     def __init__(self):
-        self.client = Client(host=settings.OLLAMA_HOST)
+        from ollama import Client
+
+        self.client = Client(host=settings.OLLAMA_HOST, timeout=settings.LLM_TIMEOUT_S)
         self.model = settings.OLLAMA_MODEL
 
-    def generate(self, query: str, chunks: List[Dict[str, Any]]) -> Tuple[str, List[str]]:
-        """
-        Generates an answer using local Ollama model (Phi-3 mini).
-        """
-        if not chunks:
-            return "Not found in documents.", []
+    def complete(self, prompt: str, image: Optional[Tuple[bytes, str]] = None) -> str:
+        if image is not None:
+            raise NotImplementedError("Image input is only supported with LLM_PROVIDER=gemini")
+        try:
+            response = self.client.chat(model=self.model, messages=[{"role": "user", "content": prompt}])
+        except Exception as exc:
+            raise LLMUnavailableError(f"Ollama unavailable: {type(exc).__name__}") from exc
+        return response["message"]["content"]
 
-        context_blocks = []
-        for i, chunk in enumerate(chunks):
-            context_blocks.append(f"[{i+1}] Source: {chunk['metadata'].get('source', 'unknown')}\n{chunk['text']}")
-            
-        context_str = "\n\n".join(context_blocks)
+    def ping(self) -> None:
+        try:
+            self.client.show(self.model)
+        except Exception as exc:
+            raise LLMUnavailableError(f"Ollama unavailable: {type(exc).__name__}") from exc
 
-        prompt = f"""Answer the question based strictly on the context. If not found, say "Not found in documents." Cite using [N].
-
-Context:
-{context_str}
-
-Question:
-{query}
-
-Answer:"""
-
-        response = self.client.chat(model=self.model, messages=[
-            {
-                'role': 'user',
-                'content': prompt,
-            },
-        ])
-        
-        answer = response['message']['content']
-        
-        citations = set(map(int, re.findall(r"\[(\d+)\]", answer)))
-        sources = set()
-        for c in citations:
-            if 1 <= c <= len(chunks):
-                sources.add(chunks[c-1]["metadata"].get("source", "unknown"))
-                
-        return answer, list(sources)
+    def stream(self, prompt: str) -> Iterator[str]:
+        try:
+            for part in self.client.chat(model=self.model, messages=[{"role": "user", "content": prompt}], stream=True):
+                if part["message"]["content"]:
+                    yield part["message"]["content"]
+        except Exception as exc:
+            raise LLMUnavailableError(f"Ollama unavailable: {type(exc).__name__}") from exc

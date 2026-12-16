@@ -18,7 +18,7 @@ chroma_db/
 *.pdf
 *.docx
 *.txt
-!requirements.txt
+!requirements*.txt
 
 # VS Code
 .vscode/
@@ -26,3 +26,7 @@ chroma_db/
 
 # Docker
 .dockerignore
+
+# Test / tooling caches
+.pytest_cache/
+.coverage

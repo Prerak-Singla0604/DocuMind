@@ -1,129 +1,90 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException
-from pydantic import BaseModel  # pyrefly: ignore [missing-import]
-from fastapi.responses import JSONResponse  # pyrefly: ignore [missing-import]
-import uuid
+import json
 import time
-from backend.ingestion.loaders import load_document
-from backend.ingestion.chunker import chunk_document
-from backend.ingestion.embedder import embed_texts
-from backend.retrieval.dense import ChromaDBStore
-from backend.retrieval.sparse import BM25Store
-from backend.retrieval.fusion import hybrid_search
-from backend.generation.provider_factory import get_generator
-from backend.core.config import settings
-from backend.ingestion.visual_extractor import extract_visual_chunks
-from backend.ingestion.table_extractor import extract_tables_from_pdf
-from backend.core.memory import ConversationMemory
-from backend.retrieval.knowledge_graph import KnowledgeGraph
-from backend.retrieval.agent import agentic_query
-from fastapi.responses import StreamingResponse  # pyrefly: ignore [missing-import]
-from backend.generation.streaming import stream_gemini_response
-import structlog  # pyrefly: ignore [missing-import]
+from contextlib import asynccontextmanager
 from typing import Optional
-import shutil
-import os
-import tempfile
 
+import structlog
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from backend.core.config import settings
+from backend.core.memory import ConversationMemory
+from backend.core.observability import RequestContextMiddleware, configure_logging
+from backend.core.queue import requeue_pending
+from backend.core.security import rate_limited, require_api_key
+from backend.core.storage import get_kv_store
+from backend.generation.generator import LLMError, LLMRateLimitError
+from backend.generation.provider_factory import get_generator
+from backend.ingestion import jobs
+from backend.retrieval.agent import agentic_events, agentic_query
+from backend.retrieval.knowledge_graph import KnowledgeGraph
+from backend.retrieval.sparse import BM25Store
+from backend.retrieval.vector_store import get_vector_store
+
+configure_logging(settings.LOG_LEVEL)
 logger = structlog.get_logger()
-app = FastAPI(title="DocuMind")
 
-@app.post("/ingest")
-def ingest_document(file: UploadFile = File(...)):
-    start_time = time.time()
-    temp_dir = tempfile.gettempdir()
-    temp_file_path = os.path.join(temp_dir, f"{uuid.uuid4()}_{file.filename}")
-    
+
+@asynccontextmanager
+async def lifespan(_app):
+    requeue_pending()  # local queue only: resume jobs a previous process left behind
+    yield
+
+
+app = FastAPI(title="DocuMind", lifespan=lifespan)
+app.add_middleware(RequestContextMiddleware)
+
+if not settings.api_keys:
+    logger.warning("auth_disabled", hint="set API_KEYS to require an X-API-Key header")
+
+
+@app.post("/ingest", status_code=202)
+def ingest_document(file: UploadFile = File(...), _client: str = Depends(rate_limited("ingest", "RATE_LIMIT_INGEST_PER_MIN"))):
+    """Accept an upload and queue it for indexing. Returns immediately with a
+    job ID; poll GET /jobs/{job_id}. Re-uploading identical bytes returns the
+    existing job (`duplicate: true`) instead of indexing again."""
+    max_bytes = settings.MAX_FILE_SIZE_MB * 1024 * 1024
+    data = file.file.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise HTTPException(status_code=413, detail=f"File exceeds maximum size of {settings.MAX_FILE_SIZE_MB}MB")
     try:
-        # 1. Save uploaded file temporarily
-        with open(temp_file_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-            
-        file_size = os.path.getsize(temp_file_path)
-        if file_size > settings.MAX_FILE_SIZE_MB * 1024 * 1024:
-            raise HTTPException(status_code=400, detail=f"File exceeds maximum size of {settings.MAX_FILE_SIZE_MB}MB")
+        job, duplicate = jobs.submit_upload(file.filename, file.content_type, data)
+    except jobs.InvalidUpload as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    # 202: new work queued. 200: these bytes were already queued/indexed.
+    return JSONResponse(status_code=200 if duplicate else 202, content=_job_view(job, duplicate=duplicate))
 
-        # 2. Extract Text
-        try:
-            text = load_document(temp_file_path, file.content_type)
-        except Exception as e:
-            raise HTTPException(status_code=422, detail=f"Failed to process file: {str(e)}")
 
-        if not text.strip():
-            raise HTTPException(status_code=422, detail="Extracted text is empty")
+def _job_view(job: dict, **extra) -> dict:
+    public = ("job_id", "status", "filename", "content_hash", "created_at", "started_at", "finished_at",
+              "duration_ms", "attempts", "chunks_indexed", "visual_chunks", "table_chunks", "error")
+    return {**{k: job[k] for k in public if k in job}, "status_url": f"/jobs/{job['job_id']}", **extra}
 
-        # 3. Chunk Text
-        chunks = chunk_document(text, file.filename)
-        chunk_texts = [c.text for c in chunks]
-        
-        # 4. Embed Chunks
-        embeddings = embed_texts(chunk_texts)
-        
-        # 5. Store in ChromaDB (Dense)
-        chroma = ChromaDBStore.get_instance()
-        ids = [str(uuid.uuid4()) for _ in chunks]
-        metadatas = [c.metadata for c in chunks]
-        
-        chroma.upsert(ids, embeddings, chunk_texts, metadatas)
-        
-        # 6. Store in BM25 (Sparse)
-        bm25 = BM25Store.get_instance()
-        sparse_chunks = []
-        for i in range(len(chunks)):
-            sparse_chunks.append({
-                "id": ids[i],
-                "text": chunk_texts[i],
-                "metadata": metadatas[i]
-            })
 
-        # 4b. Extract visual content (images/diagrams) — PDF only
-        visual_chunks = []
-        table_chunks = []
-        ext = file.filename.split('.')[-1].lower()
-        if ext == 'pdf':
-            visual_chunks = extract_visual_chunks(temp_file_path, file.filename)
-            table_chunks = extract_tables_from_pdf(temp_file_path, file.filename)
+@app.get("/jobs/{job_id}")
+def get_job(job_id: str):
+    job = jobs.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return _job_view(job)
 
-        # 4c. Embed visual + table chunks
-        extra_texts = [vc["text"] for vc in visual_chunks] + [tc["text"] for tc in table_chunks]
-        extra_metadatas = [vc["metadata"] for vc in visual_chunks] + [tc["metadata"] for tc in table_chunks]
-        if extra_texts:
-            extra_embeddings = embed_texts(extra_texts)
-            extra_ids = [str(uuid.uuid4()) for _ in extra_texts]
-            chroma.upsert(extra_ids, extra_embeddings, extra_texts, extra_metadatas)
-            # Add to BM25
-            for j in range(len(extra_texts)):
-                sparse_chunks.append({
-                    "id": extra_ids[j],
-                    "text": extra_texts[j],
-                    "metadata": extra_metadatas[j]
-                })
-
-        bm25.build(sparse_chunks)
-
-        # 7. Build Knowledge Graph (async-safe — runs in background)
-        kg = KnowledgeGraph.get_instance()
-        kg_chunks = [{"text": c.text, "metadata": c.metadata} for c in chunks]
-        kg.extract_and_add(kg_chunks)
-
-        duration_ms = int((time.time() - start_time) * 1000)
-        logger.info("Ingestion complete", filename=file.filename, chunks=len(chunks), duration_ms=duration_ms)
-        
-        return {
-            "chunks_indexed": len(chunks),
-            "visual_chunks": len(visual_chunks),
-            "table_chunks": len(table_chunks),
-            "source": file.filename,
-            "duration_ms": duration_ms
-        }
-        
-    finally:
-        if os.path.exists(temp_file_path):
-            os.remove(temp_file_path)
 
 class QueryRequest(BaseModel):
-    query: str
-    top_k: int = settings.TOP_K_DEFAULT
+    query: str = Field(min_length=1, max_length=2000)
+    top_k: int = Field(default=settings.TOP_K_DEFAULT, ge=1, le=50)
     session_id: Optional[str] = None
+
+
+def _llm_http_error(exc: LLMError) -> HTTPException:
+    if isinstance(exc, LLMRateLimitError):
+        return HTTPException(
+            status_code=429,
+            detail="The language model is rate limited. Please retry shortly.",
+            headers={"Retry-After": str(exc.retry_after_s)},
+        )
+    return HTTPException(status_code=503, detail="The language model is temporarily unavailable.")
+
 
 @app.post("/session")
 def create_session():
@@ -131,133 +92,128 @@ def create_session():
     session_id = memory.create_session()
     return {"session_id": session_id}
 
+
 @app.post("/query")
-def query_documents(request: QueryRequest):
+def query_documents(request: QueryRequest, _client: str = Depends(rate_limited("query", "RATE_LIMIT_QUERY_PER_MIN"))):
+    memory = ConversationMemory.get_instance()
     try:
-        memory = ConversationMemory.get_instance()
-        effective_query = request.query
-
-        if request.session_id:
-            history = memory.get_history(request.session_id, last_n=4)
-            if history:
-                context_hint = " ".join([
-                    h["content"][:100] for h in history if h["role"] == "user"
-                ])
-                effective_query = f"{context_hint} {request.query}"
-
-        # 1. Agentic Retrieval & Generation
-        result = agentic_query(effective_query, request.top_k)
-        
-        if request.session_id:
-            memory.add_turn(request.session_id, "user", request.query)
-            memory.add_turn(request.session_id, "assistant", result["answer"])
-                    
-        return {
-            "answer": result["answer"],
-            "sources": result["sources"],
-            "chunks": result["chunks"],
-            "latency_ms": result["latency_ms"],
-            "attempts": result["attempts"]
-        }
-    except Exception as e:
-        logger.error(f"Query failed: {str(e)}")
+        result = agentic_query(memory.contextualize(request.session_id, request.query), request.top_k)
+    except LLMError as exc:
+        logger.warning("query_llm_error", error=str(exc))
+        raise _llm_http_error(exc)
+    except Exception:
+        logger.exception("query_failed")
         raise HTTPException(status_code=500, detail="Internal server error during query processing")
 
+    memory.record_exchange(request.session_id, request.query, result["answer"])
+    return {
+        "answer": result["answer"],
+        "sources": result["sources"],
+        "chunks": result["chunks"],
+        "latency_ms": result["latency_ms"],
+        "attempts": result["attempts"],
+    }
+
+
 @app.post("/query/stream")
-def query_documents_stream(request: QueryRequest):
-    """SSE streaming endpoint for real-time token output."""
-    retrieval_res = hybrid_search(request.query, request.top_k)
-    chunks = retrieval_res["chunks"]
-    
+def query_documents_stream(request: QueryRequest, _client: str = Depends(rate_limited("query", "RATE_LIMIT_QUERY_PER_MIN"))):
+    """Server-Sent Events over the same agentic loop and session memory as /query.
+
+    Events: chunks (retrieved context), token, retry (discard the streamed
+    attempt; a rewritten query is being tried), error, done (final sources).
+    """
+    memory = ConversationMemory.get_instance()
+    effective_query = memory.contextualize(request.session_id, request.query)
+
+    def sse(payload: dict) -> str:
+        return f"data: {json.dumps(payload)}\n\n"
+
     def event_stream():
-        # First, send the chunks metadata
-        import json
-        yield f"data: {json.dumps({'type': 'chunks', 'data': chunks})}\n\n"
-        
-        # Then stream tokens
-        for token in stream_gemini_response(request.query, chunks):
-            yield f"data: {json.dumps({'type': 'token', 'data': token})}\n\n"
-        
-        yield f"data: {json.dumps({'type': 'done'})}\n\n"
-    
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+        try:
+            for kind, payload in agentic_events(effective_query, request.top_k, stream=True):
+                if kind == "result":
+                    memory.record_exchange(request.session_id, request.query, payload["answer"])
+                    yield sse({"type": "done", "sources": payload["sources"], "attempts": payload["attempts"]})
+                else:
+                    yield sse({"type": kind, "data": payload})
+        except LLMError as exc:
+            # Headers (200) are already sent, so errors are reported in-band.
+            logger.warning("stream_llm_error", error=str(exc))
+            status = 429 if isinstance(exc, LLMRateLimitError) else 503
+            yield sse({"type": "error", "status": status, "message": _llm_http_error(exc).detail})
+        except Exception:
+            logger.exception("stream_failed")
+            yield sse({"type": "error", "status": 500, "message": "Internal server error"})
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+def _timed_check(fn) -> dict:
+    start = time.perf_counter()
+    try:
+        detail = fn() or {}
+        return {"status": "ok", "latency_ms": int((time.perf_counter() - start) * 1000), **detail}
+    except Exception as exc:
+        return {"status": "error", "latency_ms": int((time.perf_counter() - start) * 1000), "error": type(exc).__name__}
+
 
 @app.get("/health")
-async def health_check():
-    chroma_status = "ok"
-    bm25_chunks = 0
-    
-    try:
-        chroma = ChromaDBStore.get_instance()
-        chroma.client.heartbeat()
-    except Exception:
-        chroma_status = "error"
-        
-    try:
-        bm25 = BM25Store.get_instance()
-        bm25_chunks = bm25.get_chunk_count()
-    except Exception:
-        pass
-        
-    return {
-        "status": "ok",
-        "chromadb": chroma_status,
-        "bm25_chunks": bm25_chunks,
-        "gemini": "ok" if settings.LLM_PROVIDER == "gemini" else "N/A"
+def health_check(deep: bool = False):
+    """Per-dependency status. 200 when every check passes, 503 otherwise.
+
+    The LLM is only contacted with ?deep=true (a model-metadata lookup, not a
+    generation), so frequent liveness probes don't spend API quota.
+    """
+    def llm():
+        if settings.LLM_PROVIDER.lower() == "gemini" and not settings.GEMINI_API_KEY:
+            raise RuntimeError("GEMINI_API_KEY not set")
+        if deep:
+            get_generator().ping()
+        return {"provider": settings.LLM_PROVIDER, "checked": "live" if deep else "config"}
+
+    def vector_store():
+        get_vector_store().ping()
+        return {"backend": settings.VECTOR_STORE}
+
+    def state_store():
+        get_kv_store().get("health#probe")  # a read round-trip (DynamoDB or local dir)
+        return {"backend": settings.STATE_BACKEND}
+
+    checks = {
+        "vector_store": _timed_check(vector_store),
+        "state_store": _timed_check(state_store),
+        "bm25": _timed_check(lambda: {"chunks": BM25Store.get_instance().get_chunk_count()}),
+        "knowledge_graph": _timed_check(lambda: KnowledgeGraph.get_instance().get_stats()),
+        "llm": _timed_check(llm),
     }
+    healthy = all(c["status"] == "ok" for c in checks.values())
+    return JSONResponse(status_code=200 if healthy else 503, content={"status": "ok" if healthy else "degraded", "checks": checks})
+
 
 @app.get("/documents")
 def list_documents():
-    """List all ingested documents."""
-    chroma = ChromaDBStore.get_instance()
-    # Get all unique sources from ChromaDB metadata
-    results = chroma.collection.get(include=["metadatas"])
-    sources = set()
-    for meta in results["metadatas"]:
-        if meta:
-            sources.add(meta.get("source", "unknown"))
-    return {"documents": list(sources), "total": len(sources)}
+    """Documents whose indexing has finished."""
+    docs = jobs.list_documents()
+    return {"documents": docs, "total": len(docs)}
+
 
 @app.delete("/documents/{filename}")
-def delete_document(filename: str):
-    """Delete all chunks for a specific document."""
-    chroma = ChromaDBStore.get_instance()
-    # Find all IDs with this source
-    results = chroma.collection.get(
-        where={"source": filename},
-        include=["metadatas"]
-    )
-    if results["ids"]:
-        chroma.collection.delete(ids=results["ids"])
-    
-    # Rebuild BM25 without this document
-    from backend.retrieval.sparse import _tokenize
-    from rank_bm25 import BM25Okapi  # pyrefly: ignore [missing-import]
-    bm25 = BM25Store.get_instance()
-    bm25.corpus = [c for c in bm25.corpus if c["metadata"].get("source") != filename]
-    if bm25.corpus:
-        tokenized = [_tokenize(c["text"]) for c in bm25.corpus]
-        bm25.bm25 = BM25Okapi(tokenized)
-    else:
-        bm25.bm25 = None
-    bm25.save()
-    
-    return {"deleted": filename, "chunks_removed": len(results["ids"])}
+def delete_document(filename: str, _client: str = Depends(require_api_key)):
+    """Remove a document from the vector store, BM25 corpus and knowledge graph."""
+    return {"deleted": filename, "chunks_removed": jobs.delete_document(filename)}
+
 
 @app.exception_handler(Exception)
-async def global_exception_handler(request, exc):
-    logger.error(f"Unhandled exception: {exc}")
-    return JSONResponse(
-        status_code=500,
-        content={"error": "Internal server error"},
-    )
+async def global_exception_handler(request: Request, exc: Exception):
+    logger.error("unhandled_exception", error=type(exc).__name__, exc_info=exc)
+    return JSONResponse(status_code=500, content={"error": "Internal server error"})
+
 
 # Mount Frontend UI
-from fastapi.staticfiles import StaticFiles  # pyrefly: ignore [missing-import]
-import os
+import os  # noqa: E402
+
+from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 ui_path = os.path.join(os.path.dirname(__file__), "ui")
 if os.path.exists(ui_path):
     app.mount("/ui", StaticFiles(directory=ui_path, html=True), name="ui")
-
-

@@ -13,7 +13,7 @@ services:
       - chromadb
 
   chromadb:
-    image: chromadb/chroma:0.5.0
+    image: chromadb/chroma:0.5.23  # keep in sync with chromadb-client in requirements.in
     ports:
       - "8000:8000"
     volumes:

@@ -104,15 +104,15 @@ def test_ask_rejects_bad_input():
 
 # --------------------------------------------------------------- list_documents
 
-def test_list_documents_dedupes_sorts_and_handles_missing_metadata():
+def test_list_documents_dedupes_and_sorts():
     out = mcp_server.list_documents()
-    assert out == {"documents": ["policy.pdf", "shipping.docx", "unknown"], "total": 3}
-    assert fake_backend.State.calls == [("collection.get", ("metadatas",))]
+    assert out == {"documents": ["policy.pdf", "shipping.docx"], "total": 2}
+    assert fake_backend.State.calls == [("jobs.list_documents",)]
 
 
 def test_list_documents_empty_index(monkeypatch):
-    dense = sys.modules["backend.retrieval.dense"]
-    monkeypatch.setattr(dense.ChromaDBStore.get_instance().collection, "get", lambda include=None: {"metadatas": []})
+    jobs = sys.modules["backend.ingestion.jobs"]
+    monkeypatch.setattr(jobs, "list_documents", lambda: [])
     assert mcp_server.list_documents() == {"documents": [], "total": 0}
 
 
@@ -298,7 +298,7 @@ def test_stdio_tools_return_real_results():
     assert _payload(search)["results"][0]["source"] == "policy.pdf"
     assert len(_payload(search)["results"]) == 2
     assert _payload(ask)["answer"] == "Refunds take 14 days [1]."
-    assert _payload(docs)["total"] == 3
+    assert _payload(docs)["total"] == 2
 
 
 def test_stdio_bad_arguments_are_reported_as_tool_errors():

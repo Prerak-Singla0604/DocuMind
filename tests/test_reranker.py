@@ -26,7 +26,7 @@ class _FakeCrossEncoder:
 
 
 def test_every_parameter_gets_its_own_storage(monkeypatch):
-    monkeypatch.setattr(reranker_mod, "CrossEncoder", _FakeCrossEncoder)
+    monkeypatch.setattr(__import__("sentence_transformers"), "CrossEncoder", _FakeCrossEncoder)
     r = reranker_mod.Reranker()
     params = list(r.model.model.parameters())
 
