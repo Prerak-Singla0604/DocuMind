@@ -1,0 +1,41 @@
+# Direct dependencies. Pinned versions live in requirements.txt
+# Regenerate: see "Updating dependencies" in README.
+fastapi
+uvicorn[standard]
+python-multipart
+pydantic
+pydantic-settings
+python-dotenv
+structlog
+tenacity
+requests
+
+# MCP server (backend/mcp_server.py)
+mcp
+
+# LLM providers
+google-genai
+ollama
+
+# Shared state, queue and hosted vector store (Phase 3)
+boto3
+pinecone
+
+# Retrieval
+chromadb-client==0.5.23  # must match the chromadb/chroma server image in docker-compose.yml
+rank-bm25
+networkx
+sentence-transformers
+torch
+
+# Ingestion
+langchain-text-splitters
+beautifulsoup4
+python-docx
+PyMuPDF
+pdfplumber
+python-pptx
+pandas
+openpyxl
+tabulate
+Pillow

@@ -24,13 +24,8 @@ CHUNKS = [
     },
 ]
 
-METADATAS = [
-    {"source": "policy.pdf"},
-    {"source": "policy.pdf"},
-    {"source": "shipping.docx"},
-    None,
-    {"chunk_type": "text"},
-]
+# What backend.ingestion.jobs.list_documents() returns: unsorted, one duplicate.
+DOCUMENTS = ["shipping.docx", "policy.pdf", "policy.pdf"]
 
 SECRET = "AIza-secret-key-should-not-leak"
 
@@ -78,28 +73,17 @@ def install(fail=False):
 
     agent.agentic_query = agentic_query
 
-    dense = _module("backend.retrieval.dense")
+    jobs = _module("backend.ingestion.jobs")
 
-    class _Collection:
-        def get(self, include=None):
-            State.calls.append(("collection.get", tuple(include or [])))
-            if State.fail:
-                raise ConnectionError(f"chroma down, key={SECRET}")
-            return {"metadatas": list(METADATAS)}
+    def list_documents():
+        State.calls.append(("jobs.list_documents",))
+        if State.fail:
+            raise ConnectionError(f"chroma down, key={SECRET}")
+        return list(DOCUMENTS)
 
-    class ChromaDBStore:
-        _instance = None
-
-        @classmethod
-        def get_instance(cls):
-            if cls._instance is None:
-                cls._instance = cls()
-                cls._instance.collection = _Collection()
-            return cls._instance
-
-    dense.ChromaDBStore = ChromaDBStore
+    jobs.list_documents = list_documents
 
 
 def uninstall():
-    for name in ("backend.retrieval.fusion", "backend.retrieval.agent", "backend.retrieval.dense"):
+    for name in ("backend.retrieval.fusion", "backend.retrieval.agent", "backend.ingestion.jobs"):
         sys.modules.pop(name, None)

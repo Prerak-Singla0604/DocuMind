@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="style.css">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
 </head>
 <body>
     <div class="app-container">
@@ -26,7 +27,7 @@
                     <div class="upload-area" id="upload-area">
                         <i class="fa-solid fa-cloud-arrow-up"></i>
                         <p>Drag & Drop or <span class="highlight">Click to Browse</span></p>
-                        <small>Supports PDF, TXT, DOCX</small>
+                        <small>PDF, DOCX, PPTX, XLSX, CSV, HTML, MD, TXT</small>
                         <input type="file" id="file-input" hidden>
                     </div>
                     <div id="upload-status" class="status-msg hidden"></div>

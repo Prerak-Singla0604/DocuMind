@@ -10,7 +10,7 @@ Stack: Gemini 1.5 Flash · BGE · ChromaDB · BM25 · FastAPI · Docker
 
 Target Hardware: Ryzen 5 · 16GB RAM · GTX 1650 · Windows 11
 
-_Version 2.0 - Final · Confidential_
+_Version 2.0 - Final_
 
 # **SECTION 1 - Product Requirements Document (PRD)**
 

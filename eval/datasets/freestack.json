@@ -1,6 +1,6 @@
 {
-  "corpus": ["RAG_Pipeline_FINAL_FreeStack.md"],
-  "note": "Hand-written from the corpus document. 'ref' is the line in RAG_Pipeline_FINAL_FreeStack.md that supports the expected answer.",
+  "corpus": ["docs/RAG_Pipeline_FINAL_FreeStack.md"],
+  "note": "Hand-written from the corpus document. 'ref' is the line in docs/RAG_Pipeline_FINAL_FreeStack.md that supports the expected answer.",
   "items": [
     {"id": 1, "question": "What text splitter and chunk size/overlap does the design specify for ingestion?", "expected_answer": "RecursiveCharacterTextSplitter with 512 tokens per chunk and 64 overlap.", "ref": "L101"},
     {"id": 2, "question": "Which embedding model is used and what is its vector dimension?", "expected_answer": "BAAI/bge-base-en-v1.5, which produces normalized 768-dimensional embeddings.", "ref": "L104"},

@@ -216,17 +216,13 @@ def ask_documents(query: str, top_k: int = 5) -> Dict[str, Any]:
 def list_documents() -> Dict[str, Any]:
     """List the names of all documents currently indexed."""
     try:
-        from backend.retrieval.dense import ChromaDBStore
+        # Same source as the API's GET /documents: documents whose indexing
+        # finished, read from the shared state store (works with any backend).
+        from backend.ingestion.jobs import list_documents as _indexed_documents
 
-        found = ChromaDBStore.get_instance().collection.get(include=["metadatas"])
+        documents = sorted(set(_indexed_documents()))
     except Exception as exc:
         raise _unavailable("list_documents", exc) from exc
-
-    sources = set()
-    for meta in found.get("metadatas") or []:
-        if meta:
-            sources.add(meta.get("source", "unknown"))
-    documents = sorted(sources)
     return {"documents": documents, "total": len(documents)}
 
 

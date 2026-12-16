@@ -1,25 +1,10 @@
 import fitz  # PyMuPDF
-import google.generativeai as genai
-from backend.core.config import settings
+from backend.core.storage import get_blob_store
+from backend.generation.provider_factory import get_generator
 from typing import List, Dict, Any
-import base64
-import os
-import time
 import structlog
 
 logger = structlog.get_logger()
-
-# Rate limiting for Gemini free tier
-_last_call_time = 0
-MIN_CALL_INTERVAL = 1.0  # 1 second between calls
-
-def _rate_limit():
-    """Respect Gemini free tier: ~15 RPM for vision."""
-    global _last_call_time
-    elapsed = time.time() - _last_call_time
-    if elapsed < MIN_CALL_INTERVAL:
-        time.sleep(MIN_CALL_INTERVAL - elapsed)
-    _last_call_time = time.time()
 
 def extract_images_from_pdf(file_path: str, min_size_kb: int = 5) -> List[Dict[str, Any]]:
     """
@@ -55,16 +40,9 @@ def describe_image_with_gemini(image_bytes: bytes, ext: str, page_num: int) -> s
     Sends an image to Gemini Vision and gets a text description.
     Uses the free-tier multimodal endpoint.
     """
-    _rate_limit()
-    
-    genai.configure(api_key=settings.GEMINI_API_KEY)
-    model = genai.GenerativeModel(settings.GEMINI_MODEL)
-    
-    # Gemini accepts raw image bytes
-    import PIL.Image
-    import io
-    image = PIL.Image.open(io.BytesIO(image_bytes))
-    
+    # No fixed sleep: free-tier 429s are absorbed by the generator's backoff.
+    mime_type = "image/jpeg" if ext.lower() in ("jpg", "jpeg") else f"image/{ext.lower()}"
+
     prompt = """Describe this image/diagram/chart in detail for a search index.
 Include:
 - What type of visual this is (chart, diagram, photo, table, flowchart, etc.)
@@ -75,8 +53,7 @@ Include:
 Be thorough and factual. This description will be used for search retrieval."""
     
     try:
-        response = model.generate_content([prompt, image])
-        return response.text
+        return get_generator().complete(prompt, image=(image_bytes, mime_type))
     except Exception as e:
         logger.warning("Gemini vision failed", page=page_num, error=str(e))
         return ""
@@ -97,13 +74,9 @@ def extract_visual_chunks(file_path: str, filename: str) -> List[Dict[str, Any]]
         if not description.strip():
             continue
         
-        # Save image to data/images/ for potential UI display later
-        img_dir = "data/images"
-        os.makedirs(img_dir, exist_ok=True)
-        img_filename = f"{filename}_p{img['page_number']}_i{img['index']}.{img['ext']}"
-        img_path = os.path.join(img_dir, img_filename)
-        with open(img_path, "wb") as f:
-            f.write(img["image_bytes"])
+        # Keep the image in shared storage (local dir or S3) for later display.
+        image_key = f"images/{filename}/p{img['page_number']}_i{img['index']}.{img['ext']}"
+        get_blob_store().put(image_key, img["image_bytes"])
         
         visual_chunks.append({
             "text": f"[FIGURE from {filename}, Page {img['page_number']}]\n{description}",
@@ -111,7 +84,7 @@ def extract_visual_chunks(file_path: str, filename: str) -> List[Dict[str, Any]]
                 "source": filename,
                 "page_number": img["page_number"],
                 "chunk_type": "visual",
-                "image_path": img_path
+                "image_key": image_key
             }
         })
     

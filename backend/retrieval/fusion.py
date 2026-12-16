@@ -1,5 +1,5 @@
 from typing import List, Dict, Any
-from backend.retrieval.dense import ChromaDBStore
+from backend.retrieval.vector_store import get_vector_store
 from backend.retrieval.sparse import BM25Store
 from backend.retrieval.reranker import Reranker
 from backend.ingestion.embedder import embed_texts
@@ -38,7 +38,7 @@ def hybrid_search(query: str, top_k: int = 5) -> Dict[str, Any]:
     """
     Executes the full retrieval pipeline:
     1. Embed query
-    2. Dense search (ChromaDB)
+    2. Dense search (VectorStore: Chroma locally, Pinecone on AWS)
     3. Sparse search (BM25)
     4. RRF fusion
     5. Cross-Encoder reranking
@@ -51,8 +51,7 @@ def hybrid_search(query: str, top_k: int = 5) -> Dict[str, Any]:
     
     # 2. Dense Search
     dense_start = time.time()
-    chroma = ChromaDBStore.get_instance()
-    dense_hits = chroma.dense_search(query_embedding, top_k=15)
+    dense_hits = get_vector_store().search(query_embedding, top_k=15)
     dense_ms = int((time.time() - dense_start) * 1000)
     
     # 3. Sparse Search
