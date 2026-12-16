@@ -18,7 +18,6 @@ Best of all, this entire stack is designed to be **Zero-Cost**—leveraging powe
 
 ## 📸 Web Interface
 
-*(Place a screenshot of your beautiful dark-mode UI here! Save it as `ui-screenshot.png` in an `assets` folder)*
 ![DocuMind Web UI](assets/ui-screenshot.png)
 
 ## ✨ Key Features
